@@ -95,7 +95,6 @@ textarea{resize:vertical}
 </div></header>
 <main id="app"></main>
 
-<script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
 <script>
 /* ===== Dār al-Qulūb — outils partagés ===== */
 var DAQ = (function () {
@@ -271,107 +270,143 @@ var DAQ = (function () {
 
 </script>
 <script>
-  // À remplir avec tes identifiants EmailJS (les mêmes que pour l'inscription, avec un 2e template pour les demandes)
-  var EMAILJS_PUBLIC_KEY = "TA_PUBLIC_KEY";
-  var EMAILJS_SERVICE_ID = "TON_SERVICE_ID";
-  var EMAILJS_TEMPLATE_DEMANDE_ID = "TON_TEMPLATE_DEMANDE_ID";
-  var WHATSAPP = "14045630068";
+/* ===== Connexion à la base de données Supabase ===== */
+var SB = (function () {
+  var BASE = "https://vfablzyumsnnuaqtqopp.supabase.co", KEY = "sb_publishable_U5CNZgO8lmhyskKP7lK5dQ_EQr6evYQ", AUTH_KEY = "daq_admin_auth_v1";
+  function headers(token, extra) {
+    var h = { apikey: KEY, "Content-Type": "application/json" };
+    var bearer = token || (KEY.indexOf("eyJ") === 0 ? KEY : null);
+    if (bearer) h.Authorization = "Bearer " + bearer;
+    return Object.assign(h, extra || {});
+  }
+  async function req(method, path, body, token, extra) {
+    var r = await fetch(BASE + path, { method: method, headers: headers(token, extra), body: body === undefined ? undefined : JSON.stringify(body) });
+    var txt = await r.text(), data = null;
+    try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = txt; }
+    if (!r.ok) {
+      var err = new Error((data && (data.message || data.error_description || data.msg || data.error)) || ("Erreur " + r.status));
+      err.status = r.status; err.data = data; throw err;
+    }
+    return data;
+  }
+  function rpc(fn, args, token) { return req("POST", "/rest/v1/rpc/" + fn, args || {}, token); }
+
+  // Session admin (compte Supabase)
+  var sess = null;
+  try { sess = JSON.parse(localStorage.getItem(AUTH_KEY)); } catch (e) {}
+  function keep(s) { sess = s; try { if (s) localStorage.setItem(AUTH_KEY, JSON.stringify(s)); else localStorage.removeItem(AUTH_KEY); } catch (e) {} }
+  function fromAuth(d) { return { access: d.access_token, refresh: d.refresh_token, exp: Date.now() + ((d.expires_in || 3600) - 60) * 1000 }; }
+  async function signIn(email, password) { keep(fromAuth(await req("POST", "/auth/v1/token?grant_type=password", { email: email, password: password }))); }
+  async function token() {
+    if (!sess) { var e = new Error("auth"); e.status = 401; throw e; }
+    if (Date.now() > sess.exp) {
+      try { keep(fromAuth(await req("POST", "/auth/v1/token?grant_type=refresh_token", { refresh_token: sess.refresh }))); }
+      catch (x) { keep(null); var e2 = new Error("auth"); e2.status = 401; throw e2; }
+    }
+    return sess.access;
+  }
+  async function db(method, table, query, body, prefer) {
+    return req(method, "/rest/v1/" + table + (query ? "?" + query : ""), body, await token(), prefer ? { Prefer: prefer } : null);
+  }
+  return {
+    configured: /^https:\/\/.+\.supabase\.co$/.test(BASE) && KEY.length > 20 && KEY.charAt(0) !== "{",
+    rpc: rpc,
+    signIn: signIn,
+    signOut: function () { keep(null); },
+    changePassword: async function (pw) { return req("PUT", "/auth/v1/user", { password: pw }, await token()); },
+    hasSession: function () { return !!sess; },
+    select: function (t, q) { return db("GET", t, q || "select=*"); },
+    insert: function (t, row) { return db("POST", t, "", row, "return=representation").then(function (r) { return r[0]; }); },
+    update: function (t, id, patch) { return db("PATCH", t, "id=eq." + id, patch, "return=minimal"); },
+    remove: function (t, id) { return db("DELETE", t, "id=eq." + id); },
+    adminRpc: async function (fn, args) { return rpc(fn, args, await token()); },
+    // Fichiers (supports de cours) dans le stockage « materiel »
+    upload: async function (path, file) {
+      var r = await fetch(BASE + "/storage/v1/object/materiel/" + path, { method: "POST", headers: { apikey: KEY, Authorization: "Bearer " + (await token()), "Content-Type": file.type || "application/octet-stream", "x-upsert": "true" }, body: file });
+      if (!r.ok) { var t = await r.text(); var e = new Error("Envoi du fichier impossible (" + r.status + ") " + t.slice(0, 120)); e.status = r.status === 401 ? 401 : r.status; throw e; }
+      return BASE + "/storage/v1/object/public/materiel/" + path;
+    },
+    removeFile: async function (path) {
+      await fetch(BASE + "/storage/v1/object/materiel/" + path, { method: "DELETE", headers: { apikey: KEY, Authorization: "Bearer " + (await token()) } });
+    }
+  };
+})();
+
 </script>
 <script>
 (function () {
-  var KEY = "daq_student_v2", SENT = "daq_student_sent_v2";
+  var TOKEN_KEY = "daq_student_token_v2";
   var esc = DAQ.esc, app = document.getElementById("app"), topActions = document.getElementById("topActions");
-  var st = null;
-  var ui = { tab: "cal", calY: new Date().getFullYear(), calM: new Date().getMonth(), reqOk: "" };
-  try { if (window.emailjs) emailjs.init({ publicKey: EMAILJS_PUBLIC_KEY }); } catch (e) {}
-
-  // Stockage sur le téléphone : pour chaque code, le dernier lien personnel et le dernier lien du groupe
-  function store() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } }
-  function saveStore(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
-  function sentList() { try { return JSON.parse(localStorage.getItem(SENT)) || []; } catch (e) { return []; } }
-  function saveSent(l) { try { localStorage.setItem(SENT, JSON.stringify(l)); } catch (e) {} }
-  var hash = (location.hash.match(/[#&]d=([^&]+)/) || [])[1];
-
-  function gLabel(n) { return /^groupe/i.test(String(n || "").trim()) ? n : "Groupe " + n; }
+  var st = null, ui = { tab: "cal", calY: new Date().getFullYear(), calM: new Date().getMonth(), reqOk: "", mode: "login" };
+  function token() { try { return localStorage.getItem(TOKEN_KEY); } catch (e) { return null; } }
+  function setToken(t) { try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
   function firstName(n) { return String(n || "").split(" ")[0]; }
   function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+  function gLabel(n) { return /^groupe/i.test(String(n || "").trim()) ? n : "Groupe " + n; }
+  var ERR = { invalid: "Code ou mot de passe incorrect.", locked: "Trop d’essais. Réessaie dans 15 minutes.", weak: "Ton mot de passe doit faire au moins 6 caractères.",
+    activate: "C’est ta première connexion : clique sur « Première connexion » et utilise ton code d’activation." };
 
   /* ---------- Connexion ---------- */
   function renderLogin(msg) {
     topActions.innerHTML = "";
-    var has = hash || Object.keys(store()).length;
-    app.innerHTML = '<div class="center"><form class="login stack" data-form="login">' +
-      '<span lang="ar" dir="rtl" style="font-family:Amiri,serif;font-size:34px;color:#690404">دار القلوب</span><h1>Mon espace</h1>' +
-      (has ? '<p class="muted" style="margin:0">Entre ton code personnel (DAQ…).</p>' +
-        '<input name="code" placeholder="DAQ…" autocomplete="off" autocapitalize="characters" required style="text-align:center;font-size:22px;letter-spacing:.12em;text-transform:uppercase">' +
-        '<p class="err">' + esc(msg || "") + '</p><button class="btn" type="submit">Entrer</button>'
-        : '<p style="margin:0;line-height:1.7">Pour ouvrir ton espace la première fois, utilise le <b>lien que ton enseignante t’a envoyé sur WhatsApp</b>, puis entre ton code personnel. Ensuite, tu pourras revenir ici quand tu veux.</p>' +
-          '<p class="muted" style="margin:0">Pas encore inscrite ? <a href="inscription.html">Inscris-toi ici</a>.</p>') +
-      "</form></div>";
-    var i = app.querySelector("input"); if (i) i.focus();
+    if (!SB.configured) { app.innerHTML = '<div class="center"><div class="login stack"><h1>Mon espace</h1><p class="notice">L’espace élève sera bientôt disponible.</p></div></div>'; return; }
+    var first = ui.mode === "activate";
+    app.innerHTML = '<div class="center"><form class="login stack" data-form="' + (first ? "activate" : "login") + '">' +
+      '<span lang="ar" dir="rtl" style="font-family:Amiri,serif;font-size:34px;color:#690404">دار القلوب</span><h1>' + (first ? "Première connexion" : "Mon espace") + "</h1>" +
+      (first ? '<p class="muted" style="margin:0">Entre ton code personnel et le code d’activation reçu sur WhatsApp, puis choisis ton mot de passe.</p>' : "") +
+      '<input name="code" placeholder="Code personnel (DAQ…)" autocomplete="username" autocapitalize="characters" required style="text-align:center;font-size:20px;letter-spacing:.1em;text-transform:uppercase">' +
+      (first ? '<input name="pin" inputmode="numeric" placeholder="Code d’activation (6 chiffres)" autocomplete="one-time-code" required style="text-align:center;font-size:18px;letter-spacing:.2em">' +
+        '<input name="password" type="password" placeholder="Choisis un mot de passe" autocomplete="new-password" required minlength="6" style="text-align:center;font-size:18px">' +
+        '<input name="password2" type="password" placeholder="Confirme ton mot de passe" autocomplete="new-password" required minlength="6" style="text-align:center;font-size:18px">'
+        : '<input name="password" type="password" placeholder="Mot de passe" autocomplete="current-password" required style="text-align:center;font-size:18px">') +
+      '<p class="err">' + esc(msg || "") + '</p><button class="btn" type="submit">' + (first ? "Activer mon espace" : "Entrer") + "</button>" +
+      '<button class="btn ghost small" type="button" data-act="mode">' + (first ? "J’ai déjà un mot de passe" : "Première connexion") + "</button>" +
+      (first ? "" : '<p class="muted" style="margin:0;font-size:13px">Mot de passe oublié ? Écris à ton enseignante sur WhatsApp, elle t’enverra un nouveau code d’activation.</p>') +
+      '<p class="muted" style="margin:0">Pas encore inscrite ? <a href="inscription.html">Inscris-toi ici</a>.</p></form></div>';
+    app.querySelector("input").focus();
   }
-
-  async function tryLogin(raw) {
-    var code = String(raw || "").trim().toUpperCase().replace(/\s+/g, "");
-    var s = store(), mine = s[code] || {};
-    if (hash) {
-      try {
-        var d = await DAQ.unpack(hash, code);
-        if (d.kind === "perso" && d.code !== code) throw 0;
-        if (d.kind === "group" && !(d.names && d.names[code])) throw 0;
-        var slot = d.kind === "group" ? "group" : "perso";
-        if (!mine[slot + "Upd"] || mine[slot + "Upd"] <= d.updated) { mine[slot] = hash; mine[slot + "Upd"] = d.updated; }
-        if (slot === "group") mine.groupId = d.groupId;
-        s[code] = mine; saveStore(s);
-        hash = null; history.replaceState(null, "", location.pathname);
-      } catch (e) { return renderLogin("Code incorrect. Vérifie ton code DAQ."); }
+  async function load() {
+    try { var d = await SB.rpc("student_data", { p_token: token() }); st = d; render(); }
+    catch (e) {
+      if (e.data && /session/.test(e.message)) { setToken(null); return renderLogin("Ta session a expiré, reconnecte-toi."); }
+      app.innerHTML = '<div class="center"><div class="login stack"><h1>Connexion impossible</h1><p class="muted">Vérifie ta connexion internet puis réessaie.</p><button class="btn" data-act="retry">Réessayer</button></div></div>';
     }
-    if (!mine.perso && !mine.group) return renderLogin("Code inconnu sur ce téléphone. Ouvre d’abord le lien reçu sur WhatsApp.");
-    var perso = null, group = null;
-    try { if (mine.perso) perso = await DAQ.unpack(mine.perso, code); } catch (e) {}
-    try { if (mine.group) group = await DAQ.unpack(mine.group, code); } catch (e) {}
-    if (!perso && !group) return renderLogin("Code incorrect. Vérifie ton code DAQ.");
-    // Si elle a quitté le groupe (lien perso plus récent sans groupe), on ignore l'ancien lien du groupe
-    if (perso && group && !perso.groupName && perso.updated > group.updated) group = null;
-    st = merge(code, perso, group);
-    try { sessionStorage.setItem("daq_student_code", code); } catch (e) {}
-    render();
-  }
-
-  function merge(code, perso, group) {
-    var cal = perso ? perso.cal : group.cal;
-    if (perso && group && group.cal.updated > perso.cal.updated && perso.groupName) cal = group.cal;
-    if (!perso && group) cal = group.cal;
-    var reports = [];
-    if (perso) (perso.reports || []).forEach(function (r) { reports.push(Object.assign({ scope: "perso" }, r)); });
-    if (group) (group.reports || []).forEach(function (r) { reports.push(Object.assign({ scope: "group" }, r)); });
-    var reqs = {};
-    sentList().filter(function (r) { return r.code === code; }).forEach(function (r) { reqs[r.id] = r; });
-    [perso && perso.requests, group && group.requests].forEach(function (l) {
-      (l || []).filter(function (r) { return r.code === code; }).forEach(function (r) { reqs[r.id] = Object.assign({}, reqs[r.id] || {}, r); });
-    });
-    var name = (perso && perso.name) || (group && group.names[code]) || "";
-    var groupName = group ? group.groupName : perso && perso.groupName;
-    return {
-      code: code, name: name, groupName: groupName,
-      startDate: cal.startDate, schedule: cal.schedule, exceptions: cal.exceptions,
-      reports: reports, requests: Object.keys(reqs).map(function (k) { return reqs[k]; }),
-      graduated: !!((perso && perso.graduated) || (group && (group.graduated || []).indexOf(code) >= 0)),
-      updated: [perso && perso.updated, group && group.updated].filter(Boolean).sort().pop()
-    };
   }
 
   /* ---------- Espace ---------- */
   function render() {
     topActions.innerHTML = '<button class="btn ghost small" data-act="logout">Se déconnecter</button>';
-    var h = '<div class="wrap"><div style="margin-bottom:28px"><h1 style="font-size:46px">Assalamu alaykum' + (st.name ? " " + esc(firstName(st.name)) : "") + "</h1>" +
-      '<p class="muted" style="margin:6px 0 0">Code <span class="code">' + esc(st.code) + "</span> · " + (st.groupName ? esc(gLabel(st.groupName)) : "Cours individuel") +
-      " · mis à jour le " + esc(new Date(st.updated).toLocaleDateString("fr-FR")) + "</p></div>";
+    var h = '<div class="wrap"><div style="margin-bottom:28px"><h1 style="font-size:46px">Assalamu alaykum ' + esc(firstName(st.name)) + "</h1>" +
+      '<p class="muted" style="margin:6px 0 0">Code <span class="code">' + esc(st.code) + "</span> · " + (st.groupName ? esc(gLabel(st.groupName)) : "Cours individuel") + "</p></div>";
     if (st.graduated) h += '<div class="card soft" style="text-align:center;margin-bottom:28px"><span lang="ar" dir="rtl" style="font-family:Amiri,serif;font-size:30px;color:#690404">مبارك</span><h2 style="font-size:32px;margin-top:6px">Félicitations, tu as terminé ton parcours !</h2><p class="muted">Qu’Allah fasse du Quran le printemps de ton cœur.</p></div>';
-    var tabs = [["cal", "Mon calendrier"], ["reports", "Rapports & suggestions"], ["req", "Annuler / déplacer"]];
+    h += zoomCard();
+    var tabs = [["cal", "Mon calendrier"], ["reports", "Rapports & suggestions"], ["mat", "Supports de cours"], ["req", "Annuler / déplacer"]];
     h += '<nav class="tabs">' + tabs.map(function (t) { return '<button data-act="tab" data-v="' + t[0] + '" class="' + (ui.tab === t[0] ? "on" : "") + '">' + t[1] + "</button>"; }).join("") + "</nav>";
-    h += ui.tab === "cal" ? viewCal() : ui.tab === "reports" ? viewReports() : viewReq();
+    h += ui.tab === "cal" ? viewCal() : ui.tab === "reports" ? viewReports() : ui.tab === "mat" ? viewMaterials() : viewReq();
     app.innerHTML = h + "</div>";
+  }
+  // Bouton Zoom : mis en avant quand le cours commence bientôt ou est en cours
+  function zoomCard() {
+    if (!st.zoomLink || st.graduated) return "";
+    var nowT = Date.now(), live = null, next = null;
+    DAQ.upcoming(st, 10).forEach(function (o) {
+      if (o.status === "cancelled" || o.status === "moved") return;
+      var start = DAQ.instant(o.date, o.time).getTime(), end = start + (o.duration || 60) * 60000;
+      if (!live && nowT >= start - 15 * 60000 && nowT <= end) live = o;
+      if (!next && start > nowT) next = o;
+    });
+    var o = live || next;
+    return '<div class="card ' + (live ? "" : "soft") + '" style="margin-bottom:28px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px' + (live ? ";border-color:#690404;box-shadow:0 0 0 2px rgba(105,4,4,.15)" : "") + '">' +
+      '<div><div style="font-family:Cormorant Garamond,Georgia,serif;font-size:26px;color:#690404">' + (live ? "Ton cours commence !" : "Prochain cours") + "</div>" +
+      '<div class="muted">' + (o ? esc(occLabel(o)) : "Le lien Zoom de tes cours") + "</div></div>" +
+      '<a class="btn' + (live ? "" : " ghost") + '" href="' + esc(st.zoomLink) + '" target="_blank" rel="noopener">Rejoindre le cours sur Zoom</a></div>';
+  }
+  function viewMaterials() {
+    var m = st.materials || [];
+    if (!m.length) return '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucun document pour l’instant.</p><p class="muted">Ton enseignante y déposera le livre et les supports de cours.</p></div>';
+    return '<div class="card"><div class="list">' + m.map(function (d) {
+      return '<div class="item"><span>' + esc(d.title) + '</span><a class="btn small" href="' + esc(d.url) + '" target="_blank" rel="noopener" download>Télécharger</a></div>';
+    }).join("") + "</div></div>";
   }
   function occLabel(o) { var dt = DAQ.instant(o.date, o.time); return cap(DAQ.localDateLong(dt)) + " à " + DAQ.localTime(dt); }
   function viewCal() {
@@ -396,7 +431,7 @@ var DAQ = (function () {
     return h + "</div>";
   }
   function viewReports() {
-    var reps = st.reports.slice().sort(function (a, b) { return b.date.localeCompare(a.date); });
+    var reps = (st.reports || []).slice().sort(function (a, b) { return b.date.localeCompare(a.date); });
     if (!reps.length) return '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Pas encore de rapport.</p><p class="muted">Après chaque cours, ton enseignante y ajoutera ce que vous avez vu et ses suggestions.</p></div>';
     return '<div class="card">' + reps.map(function (r) {
       return '<div class="report"><h4>' + esc(cap(DAQ.dayLabel(r.date))) + (st.groupName ? ' <span class="badge ' + (r.scope === "group" ? "grey" : "") + '" style="font-family:Jost,sans-serif;vertical-align:middle">' + (r.scope === "group" ? "Groupe" : "Pour toi") + "</span>" : "") + "</h4><p>" + DAQ.nl2br(r.content) + "</p>" +
@@ -407,7 +442,7 @@ var DAQ = (function () {
     if (st.graduated) return '<p class="muted">Ton parcours est terminé, il n’y a plus de cours à modifier.</p>';
     var up = DAQ.upcoming(st, 16).filter(function (o) { return o.status !== "cancelled" && o.status !== "moved"; });
     var h = '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Demander une annulation ou un déplacement</h2>' +
-      '<p class="muted" style="margin:0">Ton enseignante recevra ta demande et te répondra. Tu verras la réponse ici quand elle t’enverra ton espace à jour.' + (st.groupName ? " Pour un cours de groupe, elle décidera pour tout le groupe." : "") + "</p>";
+      '<p class="muted" style="margin:0">Ton enseignante reçoit ta demande et te répond ici. Si elle l’approuve, ton calendrier se met à jour tout seul.' + (st.groupName ? " Pour un cours de groupe, elle décide pour tout le groupe." : "") + "</p>";
     if (!up.length) return h + '<p class="muted">Aucun cours à venir.</p></div>';
     h += '<form class="stack" data-form="request">' +
       '<div><label for="rq-occ">Quel cours ?</label><select id="rq-occ" name="occ" required>' + up.map(function (o) { return '<option value="' + o.date + "T" + o.time + '">' + esc(occLabel(o)) + "</option>"; }).join("") + "</select></div>" +
@@ -417,11 +452,11 @@ var DAQ = (function () {
       '<div class="row hidden" id="moveFields"><div><label for="rq-date">Nouvelle date proposée</label><input id="rq-date" name="date" type="date"></div><div><label for="rq-time">Heure proposée</label><input id="rq-time" name="time" type="time"></div></div>' +
       '<div><label for="rq-reason">Raison (facultatif)</label><textarea id="rq-reason" name="reason" rows="3"></textarea></div>' +
       '<div><button class="btn" type="submit" id="rq-btn">Envoyer ma demande</button></div><p class="ok-msg" id="rq-ok">' + esc(ui.reqOk) + '</p><p class="err" id="rq-err"></p></form></div>';
-    var reqs = st.requests.slice().sort(function (a, b) { return (b.sent || "").localeCompare(a.sent || ""); });
+    var reqs = st.requests || [];
     if (reqs.length) h += '<div class="card"><h2 style="font-size:28px;margin-bottom:8px">Mes demandes</h2><div class="list">' + reqs.map(function (r) {
       var dt = DAQ.instant(r.date, r.time), txt = (r.type === "cancel" ? "Annuler le cours du " : "Déplacer le cours du ") + DAQ.localDateLong(dt) + " à " + DAQ.localTime(dt);
       if (r.type === "move" && r.newDate) { var nd = DAQ.instant(r.newDate, r.newTime); txt += " au " + DAQ.localDateLong(nd) + " à " + DAQ.localTime(nd); }
-      var b = r.status === "approved" ? '<span class="badge green">Approuvée</span>' : r.status === "refused" ? '<span class="badge grey">Refusée</span>' : '<span class="badge">Envoyée, en attente</span>';
+      var b = r.status === "approved" ? '<span class="badge green">Approuvée</span>' : r.status === "refused" ? '<span class="badge grey">Refusée</span>' : '<span class="badge">En attente</span>';
       return '<div class="item"><span>' + esc(txt) + "</span>" + b + "</div>";
     }).join("") + "</div></div>";
     return h;
@@ -438,7 +473,9 @@ var DAQ = (function () {
       return;
     }
     ev.preventDefault();
-    if (a === "logout") { try { sessionStorage.removeItem("daq_student_code"); } catch (e) {} st = null; renderLogin(); return; }
+    if (a === "mode") { ui.mode = ui.mode === "activate" ? "login" : "activate"; return renderLogin(); }
+    if (a === "retry") return load();
+    if (a === "logout") { var t = token(); setToken(null); st = null; SB.rpc("student_logout", { p_token: t }).catch(function () {}); ui.mode = "login"; return renderLogin(); }
     if (a === "tab") { ui.tab = el.getAttribute("data-v"); ui.reqOk = ""; }
     if (a === "calPrev") { ui.calM--; if (ui.calM < 0) { ui.calM = 11; ui.calY--; } }
     if (a === "calNext") { ui.calM++; if (ui.calM > 11) { ui.calM = 0; ui.calY++; } }
@@ -449,36 +486,44 @@ var DAQ = (function () {
     var f = ev.target, kind = f.getAttribute("data-form"); if (!kind) return;
     ev.preventDefault();
     var v = {}; new FormData(f).forEach(function (val, k) { v[k] = typeof val === "string" ? val.trim() : val; });
-    if (kind === "login") return tryLogin(v.code);
-    if (kind === "request") {
-      var p = v.occ.split("T"), req = { t: "daq-req", id: DAQ.uid(), code: st.code, type: v.type, date: p[0], time: p[1], reason: v.reason || "" };
-      if (v.type === "move") { var n = DAQ.fromLocalInputs(v.date, v.time); req.newDate = n.date; req.newTime = n.time; }
-      var dt = DAQ.instant(req.date, req.time), nd = req.newDate ? DAQ.instant(req.newDate, req.newTime) : null;
-      var params = {
-        nom: st.name || st.code, code_eleve: st.code + (st.groupName ? " · " + gLabel(st.groupName) : ""),
-        demande: req.type === "cancel" ? "Annulation" : "Déplacement",
-        seance: cap(DAQ.localDateLong(dt)) + " à " + req.time.replace(":", "h") + " (heure de Bamako)",
-        nouvelle_date: nd ? cap(DAQ.localDateLong(nd)) + " à " + req.newTime.replace(":", "h") + " (heure de Bamako)" : "—",
-        raison: req.reason || "—",
-        code_demande: "DAQREQ-" + DAQ.encodePlain(req)
-      };
-      var btn = document.getElementById("rq-btn"); btn.disabled = true; btn.textContent = "Envoi en cours…";
+    var btn = f.querySelector("button[type=submit]");
+    if (kind === "login" || kind === "activate") {
+      if (kind === "activate" && v.password !== v.password2) return renderLoginKeep(f, "Les deux mots de passe ne sont pas identiques.");
+      btn.disabled = true;
       try {
-        await emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_DEMANDE_ID, params);
-        var l = sentList(); req.sent = new Date().toISOString(); req.status = "pending"; l.push(req); saveSent(l);
-        st.requests.push(req); ui.reqOk = "Ta demande a bien été envoyée. Tu verras la réponse ici, in shāʾ Allāh."; render();
+        var r = kind === "login" ? await SB.rpc("student_login", { p_code: v.code, p_password: v.password })
+          : await SB.rpc("student_activate", { p_code: v.code, p_pin: v.pin, p_password: v.password });
+        if (!r || r.error) { btn.disabled = false; return renderLoginKeep(f, kind === "activate" && (!r || r.error === "invalid") ? "Code personnel ou code d’activation incorrect." : ERR[r && r.error] || ERR.invalid); }
+        setToken(r.token); ui.tab = "cal"; await load();
+      } catch (e) { btn.disabled = false; renderLoginKeep(f, "Connexion impossible. Vérifie ta connexion internet."); }
+      return;
+    }
+    if (kind === "request") {
+      var p = v.occ.split("T"), nd = v.type === "move" ? DAQ.fromLocalInputs(v.date, v.time) : null;
+      btn.disabled = true; btn.textContent = "Envoi en cours…";
+      try {
+        await SB.rpc("student_request", { p_token: token(), p_type: v.type, p_date: p[0], p_time: p[1], p_new_date: nd ? nd.date : null, p_new_time: nd ? nd.time : null, p_reason: v.reason || null });
+        ui.reqOk = "Ta demande a bien été envoyée. Tu verras la réponse ici, in shāʾ Allāh.";
+        await load();
       } catch (e) {
         btn.disabled = false; btn.textContent = "Envoyer ma demande";
-        document.getElementById("rq-err").innerHTML = 'L’envoi n’a pas fonctionné. Réessaie, ou écris directement sur <a href="https://wa.me/' + WHATSAPP + '">WhatsApp</a>.';
+        document.getElementById("rq-err").textContent = "L’envoi n’a pas fonctionné. Vérifie ta connexion et réessaie.";
       }
     }
   });
+  function renderLoginKeep(f, msg) { // garde ce qu'elle a tapé (sauf les mots de passe)
+    var code = f.code ? f.code.value : "", pin = f.pin ? f.pin.value : "";
+    renderLogin(msg);
+    var nf = app.querySelector("form"); if (nf.code) nf.code.value = code; if (nf.pin) nf.pin.value = pin;
+    var pw = nf.querySelector("input[type=password]"); if (pw) pw.focus();
+  }
 
-  // Un nouveau lien ouvert alors que la page est déjà affichée : on recharge pour lire les nouvelles données
-  window.addEventListener("hashchange", function () { if (/[#&]d=/.test(location.hash)) location.reload(); });
+  // Mise à jour quand elle revient sur la page
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible" && st && token() && !document.querySelector("form[data-form=request] textarea:focus")) load();
+  });
 
-  var remembered = null; try { remembered = sessionStorage.getItem("daq_student_code"); } catch (e) {}
-  if (remembered && (hash || store()[remembered])) tryLogin(remembered); else renderLogin();
+  if (token()) { app.innerHTML = '<div class="center"><p class="muted">Chargement…</p></div>'; load(); } else renderLogin();
 })();
 </script>
 </body>

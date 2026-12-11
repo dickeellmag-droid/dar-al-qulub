@@ -270,72 +270,163 @@ var DAQ = (function () {
 
 </script>
 <script>
+/* ===== Connexion à la base de données Supabase ===== */
+var SB = (function () {
+  var BASE = "https://vfablzyumsnnuaqtqopp.supabase.co", KEY = "sb_publishable_U5CNZgO8lmhyskKP7lK5dQ_EQr6evYQ", AUTH_KEY = "daq_admin_auth_v1";
+  function headers(token, extra) {
+    var h = { apikey: KEY, "Content-Type": "application/json" };
+    var bearer = token || (KEY.indexOf("eyJ") === 0 ? KEY : null);
+    if (bearer) h.Authorization = "Bearer " + bearer;
+    return Object.assign(h, extra || {});
+  }
+  async function req(method, path, body, token, extra) {
+    var r = await fetch(BASE + path, { method: method, headers: headers(token, extra), body: body === undefined ? undefined : JSON.stringify(body) });
+    var txt = await r.text(), data = null;
+    try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = txt; }
+    if (!r.ok) {
+      var err = new Error((data && (data.message || data.error_description || data.msg || data.error)) || ("Erreur " + r.status));
+      err.status = r.status; err.data = data; throw err;
+    }
+    return data;
+  }
+  function rpc(fn, args, token) { return req("POST", "/rest/v1/rpc/" + fn, args || {}, token); }
+
+  // Session admin (compte Supabase)
+  var sess = null;
+  try { sess = JSON.parse(localStorage.getItem(AUTH_KEY)); } catch (e) {}
+  function keep(s) { sess = s; try { if (s) localStorage.setItem(AUTH_KEY, JSON.stringify(s)); else localStorage.removeItem(AUTH_KEY); } catch (e) {} }
+  function fromAuth(d) { return { access: d.access_token, refresh: d.refresh_token, exp: Date.now() + ((d.expires_in || 3600) - 60) * 1000 }; }
+  async function signIn(email, password) { keep(fromAuth(await req("POST", "/auth/v1/token?grant_type=password", { email: email, password: password }))); }
+  async function token() {
+    if (!sess) { var e = new Error("auth"); e.status = 401; throw e; }
+    if (Date.now() > sess.exp) {
+      try { keep(fromAuth(await req("POST", "/auth/v1/token?grant_type=refresh_token", { refresh_token: sess.refresh }))); }
+      catch (x) { keep(null); var e2 = new Error("auth"); e2.status = 401; throw e2; }
+    }
+    return sess.access;
+  }
+  async function db(method, table, query, body, prefer) {
+    return req(method, "/rest/v1/" + table + (query ? "?" + query : ""), body, await token(), prefer ? { Prefer: prefer } : null);
+  }
+  return {
+    configured: /^https:\/\/.+\.supabase\.co$/.test(BASE) && KEY.length > 20 && KEY.charAt(0) !== "{",
+    rpc: rpc,
+    signIn: signIn,
+    signOut: function () { keep(null); },
+    changePassword: async function (pw) { return req("PUT", "/auth/v1/user", { password: pw }, await token()); },
+    hasSession: function () { return !!sess; },
+    select: function (t, q) { return db("GET", t, q || "select=*"); },
+    insert: function (t, row) { return db("POST", t, "", row, "return=representation").then(function (r) { return r[0]; }); },
+    update: function (t, id, patch) { return db("PATCH", t, "id=eq." + id, patch, "return=minimal"); },
+    remove: function (t, id) { return db("DELETE", t, "id=eq." + id); },
+    adminRpc: async function (fn, args) { return rpc(fn, args, await token()); },
+    // Fichiers (supports de cours) dans le stockage « materiel »
+    upload: async function (path, file) {
+      var r = await fetch(BASE + "/storage/v1/object/materiel/" + path, { method: "POST", headers: { apikey: KEY, Authorization: "Bearer " + (await token()), "Content-Type": file.type || "application/octet-stream", "x-upsert": "true" }, body: file });
+      if (!r.ok) { var t = await r.text(); var e = new Error("Envoi du fichier impossible (" + r.status + ") " + t.slice(0, 120)); e.status = r.status === 401 ? 401 : r.status; throw e; }
+      return BASE + "/storage/v1/object/public/materiel/" + path;
+    },
+    removeFile: async function (path) {
+      await fetch(BASE + "/storage/v1/object/materiel/" + path, { method: "DELETE", headers: { apikey: KEY, Authorization: "Bearer " + (await token()) } });
+    }
+  };
+})();
+
+</script>
+<script>
 (function () {
-  var KEY = "daq_admin_v2";
   var J = DAQ.JOURS, esc = DAQ.esc;
-  var data = load();
-  var ui = { tab: "apps", sid: null, gid: null, calY: new Date().getFullYear(), calM: new Date().getMonth(), sendOpen: false, editOpen: false, moveKey: null, extraOpen: false, newOpen: false, msg: "" };
+  var data = { students: [], groups: [], applications: [], materials: [], waitlist: [], settings: { individual_limit: 3, group_count: 1, group_size: 4 } };
+  var ui = { tab: "apps", sid: null, gid: null, calY: new Date().getFullYear(), calM: new Date().getMonth(), editOpen: false, moveKey: null, extraOpen: false, newOpen: false, acceptId: null, busy: false, pins: {}, notice: "" };
   var app = document.getElementById("app"), topActions = document.getElementById("topActions");
 
-  function load() {
-    var d; try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
-    d = d || {}; d.students = d.students || []; d.groups = d.groups || []; d.applications = d.applications || []; return d;
-  }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { alert("Impossible d'enregistrer sur cet appareil."); } }
+  /* ---------- Outils ---------- */
   function now() { return new Date().toISOString(); }
   function stu(id) { return data.students.filter(function (s) { return s.id === id; })[0]; }
   function grp(id) { return data.groups.filter(function (g) { return g.id === id; })[0]; }
   function members(g, all) { return data.students.filter(function (s) { return s.groupId === g.id && (all || !s.graduated); }); }
   function gLabel(n) { return /^groupe/i.test(String(n || "").trim()) ? n : "Groupe " + n; }
-  function waNum(p) { // numéro WhatsApp au format international (sans +)
-    var d = String(p || "").replace(/[^\d]/g, "").replace(/^00/, "");
-    if (d.length === 8) d = "223" + d;              // numéro malien sans indicatif
-    else if (d.length === 10 && d.charAt(0) !== "0") d = "1" + d; // numéro américain sans indicatif
-    return d;
-  }
   function firstName(n) { return String(n || "").split(" ")[0]; }
   function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
-  // Le « propriétaire » du calendrier : le groupe si l'élève en fait partie, sinon l'élève
+  function waNum(p) {
+    var d = String(p || "").replace(/[^\d]/g, "").replace(/^00/, "");
+    if (d.length === 8) d = "223" + d;
+    else if (d.length === 10 && d.charAt(0) !== "0") d = "1" + d;
+    return d;
+  }
   function calOwner(st) { return st.groupId && grp(st.groupId) ? grp(st.groupId) : st; }
   function ownerRef(o) { return (o.code ? "s:" : "g:") + o.id; }
   function ownerFrom(ref) { var p = String(ref).split(":"); return p[0] === "g" ? grp(p[1]) : stu(p[1]); }
-  function calChanged(o) {
-    o.calUpdated = now();
-    if (o.code) o.dirty = true; else { o.dirty = true; members(o).forEach(function (m) { m.dirty = true; }); }
-    save();
+  function portalUrl() { return new URL("portail.html", location.href).href.split("#")[0]; }
+  function newPin() { var a = new Uint32Array(1); crypto.getRandomValues(a); return String(100000 + (a[0] % 900000)); }
+  function waOpen(phone, msg, win) {
+    var url = "https://wa.me/" + waNum(phone) + "?text=" + encodeURIComponent(msg);
+    if (win) win.location.href = url; else window.open(url, "_blank");
   }
-  function touch(o) { o.dirty = true; save(); }
+  function accessMessage(st, pin) {
+    return "Assalamu alaykum " + firstName(st.name) + ",\n\nBienvenue à Dār al-Qulūb ! Voici ton espace élève (calendrier, rapports et suggestions) :\n" + portalUrl() +
+      "\n\nTon code personnel : " + st.code + "\nTon code d’activation : " + pin +
+      "\n\nÀ ta première connexion, clique sur « Première connexion », entre ces deux codes puis choisis ton mot de passe. Ensuite, tu te connecteras avec ton code " + st.code + " et ton mot de passe, in shāʾ Allāh.";
+  }
 
-  /* ---------- Code admin ---------- */
-  function unlocked() { try { return sessionStorage.getItem("daq_admin_ok") === "1"; } catch (e) { return false; } }
-  function renderLock() {
+  /* ---------- Chargement depuis la base ---------- */
+  function mapStudent(r) { return { id: r.id, code: r.code, name: r.name, phone: r.phone, email: r.email, zoom: r.zoom_link || "", groupId: r.group_id, startDate: r.start_date, schedule: r.schedule || [], exceptions: r.exceptions || [], graduated: r.graduated, applicationId: r.application_id, created: r.created_at, reports: [], requests: [] }; }
+  function mapGroup(r) { return { id: r.id, name: r.name, zoom: r.zoom_link || "", startDate: r.start_date, schedule: r.schedule || [], exceptions: r.exceptions || [], created: r.created_at, reports: [] }; }
+  function mapReport(r) { return { id: r.id, date: r.date, content: r.content, suggestions: r.suggestions, studentId: r.student_id, groupId: r.group_id }; }
+  function mapRequest(r) { return { id: r.id, studentId: r.student_id, type: r.type, date: r.date, time: r.time, newDate: r.new_date, newTime: r.new_time, reason: r.reason, status: r.status, received: r.created_at }; }
+  async function loadAll() {
+    var res = await Promise.all([
+      SB.select("students", "select=*&order=created_at"), SB.select("groups", "select=*&order=created_at"),
+      SB.select("reports", "select=*&order=date.desc"), SB.select("requests", "select=*&order=created_at.desc"),
+      SB.select("applications", "select=*&order=created_at.desc"),
+      SB.select("materials", "select=*&order=created_at.desc"), SB.select("waitlist", "select=*&order=created_at.desc"), SB.select("settings", "select=*")
+    ]);
+    data.materials = res[5]; data.waitlist = res[6]; if (res[7][0]) data.settings = res[7][0];
+    data.students = res[0].map(mapStudent); data.groups = res[1].map(mapGroup);
+    res[2].map(mapReport).forEach(function (r) { var o = r.studentId ? stu(r.studentId) : grp(r.groupId); if (o) o.reports.push(r); });
+    res[3].map(mapRequest).forEach(function (r) { var s = stu(r.studentId); if (s) s.requests.push(r); });
+    data.applications = res[4].map(function (a) { return Object.assign({}, a.data || {}, { id: a.id, status: a.status, studentId: a.student_id, recu: a.created_at }); });
+    data.loaded = now();
+  }
+  async function run(fn, okMsg) { // exécute une action sur la base, avec message d'erreur clair
+    ui.busy = true;
+    try { await fn(); ui.notice = okMsg || ""; }
+    catch (e) {
+      if (e.status === 401) { SB.signOut(); return renderLock("Ta session a expiré. Reconnecte-toi."); }
+      alert("Oups, l’enregistrement n’a pas fonctionné : " + e.message + "\nVérifie ta connexion internet et réessaie.");
+    }
+    ui.busy = false; render();
+  }
+  function persistCal(o) { return SB.update(o.code ? "students" : "groups", o.id, { schedule: o.schedule || [], exceptions: o.exceptions || [] }); }
+
+  /* ---------- Connexion admin ---------- */
+  function renderLock(msg) {
     topActions.innerHTML = "";
-    var setup = !data.adminHash;
-    app.innerHTML = '<div class="center"><form class="login stack" data-form="' + (setup ? "adminSetup" : "adminLogin") + '">' +
-      '<span lang="ar" dir="rtl" style="font-family:Amiri,serif;font-size:34px;color:#690404">دار القلوب</span>' +
-      "<h1>" + (setup ? "Ton code admin" : "Espace admin") + "</h1>" +
-      '<p class="muted" style="margin:0">' + (setup ? "Choisis les chiffres de ton code personnel. Ton code sera DAQ suivi de ces chiffres." : "Entre ton code admin.") + "</p>" +
-      (setup ? '<div style="display:flex;align-items:center;gap:8px"><span class="big-code" style="font-size:34px">DAQ</span><input name="digits" inputmode="numeric" pattern="[0-9]{3,8}" placeholder="chiffres" required autocomplete="off" style="text-align:center;font-size:22px;letter-spacing:.2em"></div>' +
-        '<input name="digits2" inputmode="numeric" pattern="[0-9]{3,8}" placeholder="Confirme les chiffres" required autocomplete="off" style="text-align:center;font-size:18px;letter-spacing:.2em">' +
-        '<p class="muted" style="margin:0;font-size:13px">De 3 à 8 chiffres. Garde-le pour toi.</p>'
-        : '<input name="code" placeholder="DAQ…" required autocomplete="off" autocapitalize="characters" style="text-align:center;font-size:22px;letter-spacing:.12em;text-transform:uppercase">') +
-      '<p class="err" id="lockErr"></p><button class="btn" type="submit">' + (setup ? "Créer mon accès" : "Entrer") + "</button></form></div>";
+    if (!SB.configured) { app.innerHTML = '<div class="center"><div class="login stack"><h1>Espace admin</h1><p class="notice">La clé de la base de données n’est pas encore installée dans ce fichier.</p></div></div>'; return; }
+    app.innerHTML = '<div class="center"><form class="login stack" data-form="login">' +
+      '<span lang="ar" dir="rtl" style="font-family:Amiri,serif;font-size:34px;color:#690404">دار القلوب</span><h1>Espace admin</h1>' +
+      '<input name="code" placeholder="Code admin (DAQ-…)" required autocomplete="username" autocapitalize="characters" style="text-align:center;font-size:20px;letter-spacing:.1em;text-transform:uppercase">' +
+      '<input name="password" type="password" placeholder="Mot de passe" required autocomplete="current-password" style="text-align:center;font-size:18px">' +
+      '<p class="err">' + esc(msg || "") + '</p><button class="btn" type="submit">Entrer</button></form></div>';
     app.querySelector("input").focus();
   }
 
   /* ---------- Rendu ---------- */
-  function pendingCount() { var n = 0; data.students.forEach(function (s) { (s.requests || []).forEach(function (r) { if (r.status === "pending") n++; }); }); return n; }
+  function pendingReq() { var n = 0; data.students.forEach(function (s) { s.requests.forEach(function (r) { if (r.status === "pending") n++; }); }); return n; }
   function render() {
-    if (!unlocked()) return renderLock();
-    topActions.innerHTML = '<button class="btn ghost small" data-act="lock">Verrouiller</button>';
-    var p = pendingCount(), pa = data.applications.filter(function (x) { return x.status === "pending"; }).length;
-    var tabs = [["apps", "Inscriptions"], ["students", "Élèves"], ["groups", "Groupes"], ["cal", "Calendrier"], ["save", "Sauvegarde"]];
+    if (!SB.hasSession()) return renderLock();
+    topActions.innerHTML = '<span style="display:flex;gap:8px"><button class="btn ghost small" data-act="refresh">Actualiser</button><button class="btn ghost small" data-act="lock">Se déconnecter</button></span>';
+    var p = pendingReq(), pa = data.applications.filter(function (x) { return x.status === "pending"; }).length;
+    var tabs = [["apps", "Inscriptions"], ["students", "Élèves"], ["groups", "Groupes"], ["cal", "Calendrier"], ["mat", "Supports de cours"], ["save", "Réglages"]];
     var h = '<div class="wrap"><nav class="tabs">' + tabs.map(function (t) {
       var on = ui.tab === t[0] || (t[0] === "students" && ui.tab === "student") || (t[0] === "groups" && ui.tab === "group");
-      return '<button data-act="tab" data-v="' + t[0] + '" class="' + (on ? "on" : "") + '">' + t[1] + (t[0] === "students" && p ? ' <span class="badge red">' + p + "</span>" : "") + (t[0] === "apps" && pa ? ' <span class="badge red">' + pa + "</span>" : "") + "</button>";
+      var b = t[0] === "students" && p ? p : t[0] === "apps" && pa ? pa : 0;
+      return '<button data-act="tab" data-v="' + t[0] + '" class="' + (on ? "on" : "") + '">' + t[1] + (b ? ' <span class="badge red">' + b + "</span>" : "") + "</button>";
     }).join("") + "</nav>";
-    h += ui.tab === "apps" ? viewApps() : ui.tab === "students" ? viewStudents() : ui.tab === "student" ? viewStudent() : ui.tab === "groups" ? viewGroups() : ui.tab === "group" ? viewGroup() : ui.tab === "cal" ? viewCalendar() : viewSave();
+    if (ui.notice) h += '<p class="ok-msg" style="margin:-12px 0 18px">' + esc(ui.notice) + "</p>";
+    h += ui.tab === "apps" ? viewApps() : ui.tab === "students" ? viewStudents() : ui.tab === "student" ? viewStudent() : ui.tab === "groups" ? viewGroups() : ui.tab === "group" ? viewGroup() : ui.tab === "cal" ? viewCalendar() : ui.tab === "mat" ? viewMaterials() : viewSave();
     app.innerHTML = h + "</div>";
+    ui.notice = "";
   }
 
   /* ---------- Blocs communs ---------- */
@@ -355,10 +446,15 @@ var DAQ = (function () {
     if (!DAQ.sameTz()) t += " chez toi (" + o.time.replace(":", "h") + " Bamako)";
     return cap(t);
   }
+  function zoomBlock(o) {
+    return '<form class="card stack" data-form="saveZoom" data-o="' + ownerRef(o) + '" style="margin-bottom:24px"><h2 style="font-size:30px">Lien Zoom du cours</h2>' +
+      '<div class="row" style="align-items:flex-end"><div style="flex:3 1 320px"><label for="zm">Lien de la réunion Zoom</label><input id="zm" name="zoom" type="url" placeholder="https://zoom.us/j/…" value="' + esc(o.zoom) + '"></div><div style="flex:0 0 auto"><button class="btn" type="submit">Enregistrer</button></div></div>' +
+      '<p class="muted" style="margin:0">' + (o.code ? "Elle verra un bouton « Rejoindre le cours » dans son espace." : "Toutes les élèves du groupe verront un bouton « Rejoindre le cours » dans leur espace.") + "</p></form>";
+  }
   function scheduleBlock(o) {
     var ref = ownerRef(o);
     var h = '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Horaires réguliers</h2>';
-    h += (o.schedule || []).length ? '<div class="list">' + o.schedule.map(function (s) {
+    h += o.schedule.length ? '<div class="list">' + o.schedule.map(function (s) {
       return '<div class="item"><span>' + esc(slotText(s)) + '</span><button class="btn danger small" data-act="delSlot" data-o="' + ref + '" data-id="' + s.id + '">Retirer</button></div>';
     }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucun horaire. Ajoute les jours et heures convenus.</p>';
     h += '<form class="row" data-form="addSlot" data-o="' + ref + '" style="align-items:flex-end"><div><label for="sl-day">Jour</label><select id="sl-day" name="day">' + J.map(function (j, i) { return '<option value="' + (i + 1) + '">' + j + "</option>"; }).join("") + "</select></div>" +
@@ -373,7 +469,7 @@ var DAQ = (function () {
     var h = '<div class="card stack" style="margin-bottom:24px"><div class="row" style="align-items:center"><h2 style="font-size:30px;flex:1 1 auto">Prochaines séances</h2><div style="flex:0 0 auto"><button class="btn ghost small" data-act="extraOpen">+ Séance ponctuelle</button></div></div>';
     if (ui.extraOpen) h += '<form class="row soft" data-form="addExtra" data-o="' + ref + '" style="align-items:flex-end;padding:16px;border-radius:8px"><div><label for="ex-date">Date</label><input id="ex-date" name="date" type="date" required></div><div><label for="ex-time">Heure de Bamako</label><input id="ex-time" name="time" type="time" required value="18:00"></div><div style="flex:0 0 auto"><button class="btn" type="submit">Ajouter</button></div></form>';
     h += up.length ? '<div class="list">' + up.map(function (x) {
-      var key = x.date + "T" + x.time, txt = esc(occText(x)), right = "";
+      var key = x.date + "T" + x.time, txt = esc(occText(x)), right;
       if (x.status === "cancelled" || x.status === "moved") {
         txt = '<span class="strike">' + txt + '</span> <span class="badge grey">' + (x.status === "cancelled" ? "Annulée" : "Déplacée") + "</span>";
         right = '<button class="btn ghost small" data-act="restore" data-o="' + ref + '" data-k="' + key + '">Rétablir</button>';
@@ -396,42 +492,59 @@ var DAQ = (function () {
       '<div><label for="rp-content">Ce que nous avons vu</label><textarea id="rp-content" name="content" rows="4" required></textarea></div>' +
       '<div><label for="rp-sugg">Suggestions pour la suite</label><textarea id="rp-sugg" name="suggestions" rows="3"></textarea></div>' +
       '<div><button class="btn" type="submit">Publier le rapport</button></div></form>';
-    var reps = (o.reports || []).slice().sort(function (a, b) { return b.date.localeCompare(a.date); });
+    var reps = o.reports.slice().sort(function (a, b) { return b.date.localeCompare(a.date); });
     h += reps.length ? "<div>" + reps.map(function (r) {
       return '<div class="report"><div class="row" style="align-items:center"><h4 style="flex:1 1 auto;margin:0">' + esc(cap(DAQ.dayLabel(r.date))) + '</h4><div style="flex:0 0 auto"><button class="btn danger small" data-act="delReport" data-o="' + ref + '" data-id="' + r.id + '">Supprimer</button></div></div><p style="margin-top:10px">' + DAQ.nl2br(r.content) + "</p>" +
         (r.suggestions ? '<div class="sugg"><b>Suggestions</b>' + DAQ.nl2br(r.suggestions) + "</div>" : "") + "</div>";
     }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucun rapport publié.</p>';
     return h + "</div>";
   }
-  function sendBlock(title, desc, hasPhone) {
-    return '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:28px">' + title + '</h2><p class="muted" style="margin:0">' + desc + "</p>" +
-      '<label style="display:flex;gap:10px;align-items:center;font-weight:400"><input type="checkbox" id="incCode" style="width:18px;height:18px" data-act="regen"> Mettre le code dans le message (premier envoi)</label>' +
-      '<label for="msgBox">Message</label><textarea id="msgBox" rows="6" readonly>' + esc(ui.msg || "Préparation du lien…") + "</textarea>" +
-      '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn wa" data-act="wa">' + (hasPhone ? "Ouvrir WhatsApp" : "Ouvrir WhatsApp (choisir la discussion)") + '</button></div>' +
-      '<div style="flex:0 0 auto"><button class="btn ghost" data-act="copyMsg">Copier le message</button></div><div style="flex:0 0 auto"><button class="btn ghost" data-act="sendDone">C’est envoyé</button></div></div><p class="ok-msg" id="copyOk"></p></div>';
+  function groupOptions(sel) { return '<option value="">Individuel</option>' + data.groups.map(function (g) { return '<option value="' + g.id + '"' + (sel === g.id ? " selected" : "") + ">" + esc(gLabel(g.name)) + "</option>"; }).join(""); }
+
+  /* ---------- Inscriptions ---------- */
+  function appRow(label, val) { return val && val !== "—" ? '<div><span class="muted">' + label + " :</span> " + esc(val) + "</div>" : ""; }
+  function viewApps() {
+    var h = '<h1 style="font-size:44px;margin-bottom:24px">Inscriptions</h1>';
+    var list = data.applications.slice().sort(function (a, b) { return (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) || (b.recu || "").localeCompare(a.recu || ""); });
+    if (!list.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucune inscription pour l’instant.</p><p class="muted">Les inscriptions envoyées depuis le site apparaissent ici automatiquement.</p></div>';
+    return h + list.map(function (a) {
+      var badge = a.status === "pending" ? '<span class="badge red">À traiter</span>' : a.status === "accepted" ? '<span class="badge green">Acceptée</span>' : '<span class="badge grey">Refusée</span>';
+      var c = '<div class="card stack" style="margin-bottom:18px"><div class="row" style="align-items:center"><div style="flex:1 1 auto"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:30px">' + esc(a.prenom) + "</span> " + badge + '</div><div class="muted" style="flex:0 0 auto">Reçue le ' + esc(new Date(a.recu).toLocaleDateString("fr-FR")) + "</div></div>" +
+        '<div class="row" style="gap:6px 28px;line-height:1.7"><div>' + appRow("Âge", a.age) + appRow("WhatsApp", a.whatsapp) + appRow("E-mail", a.email) + appRow("Niveau", a.niveau) + appRow("Recherche", a.objectif) + "</div>" +
+        "<div>" + appRow("Jours", a.jours) + appRow("Heure souhaitée", a.heure) + appRow("Début souhaité", a.date_debut) + appRow("Préférence", a.preference) + appRow("Format", a.format) + appRow("Lieu", a.lieu) + "</div></div>" +
+        (a.motivation && a.motivation !== "—" ? '<div class="sugg"><b>Pourquoi elle fait cette démarche</b>' + DAQ.nl2br(a.motivation) + "</div>" : "");
+      if (a.status === "pending") {
+        if (ui.acceptId === a.id) {
+          var day = Math.max(1, J.indexOf(String(a.jours || "").split(",")[0].trim()) + 1);
+          c += '<form class="stack soft" data-form="acceptApp" data-id="' + a.id + '" style="padding:18px;border-radius:8px"><h3 style="font-size:24px">Accepter ' + esc(a.prenom) + "</h3>" +
+            '<div class="row"><div><label for="ac-g">Format</label><select id="ac-g" name="groupId">' + groupOptions("") + '</select></div><div><label for="ac-start">Début des cours</label><input id="ac-start" name="startDate" type="date" required value="' + esc(/^\d{4}-\d{2}-\d{2}$/.test(a.date_debut || "") ? a.date_debut : DAQ.localYmd(new Date())) + '"></div></div>' +
+            '<div class="row"><div><label for="ac-day">Premier horaire convenu (facultatif)</label><select id="ac-day" name="day"><option value="">Plus tard</option>' + J.map(function (j, i) { return '<option value="' + (i + 1) + '"' + (i + 1 === day && /^\d{2}:\d{2}$/.test(a.heure || "") ? " selected" : "") + ">" + j + "</option>"; }).join("") + '</select></div><div><label for="ac-time">Heure de Bamako</label><input id="ac-time" name="time" type="time" value="' + esc(/^\d{2}:\d{2}$/.test(a.heure || "") ? a.heure : "") + '"></div></div>' +
+            '<p class="muted" style="margin:0">Son code DAQ et son code d’activation sont créés, puis WhatsApp s’ouvre sur son numéro (' + esc(a.whatsapp) + ") avec son lien et ses codes. Tu n’as plus qu’à appuyer sur Envoyer.</p>" +
+            '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn wa" type="submit">Accepter et envoyer sur WhatsApp</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="acceptClose">Annuler</button></div></div></form>';
+        } else c += '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-act="acceptOpen" data-id="' + a.id + '">Accepter</button><button class="btn danger" data-act="refuseApp" data-id="' + a.id + '">Refuser</button></div>';
+      } else if (a.status === "accepted" && a.studentId && stu(a.studentId)) c += '<div><button class="btn ghost small" data-act="openS" data-id="' + a.studentId + '">Voir sa fiche (' + esc(stu(a.studentId).code) + ")</button></div>";
+      c += '<div style="text-align:right"><button class="btn danger small" data-act="delApp" data-id="' + a.id + '">Supprimer cette inscription</button></div>';
+      return c + "</div>";
+    }).join("");
   }
 
   /* ---------- Élèves ---------- */
   function studentForm(st) {
-    var gopts = '<option value="">Individuel</option>' + data.groups.map(function (g) { return '<option value="' + g.id + '"' + (st && st.groupId === g.id ? " selected" : "") + ">Groupe : " + esc(g.name) + "</option>"; }).join("");
     return '<div class="row"><div><label for="f-name">Prénom et nom</label><input id="f-name" name="name" required value="' + esc(st ? st.name : "") + '"></div>' +
       '<div><label for="f-phone">WhatsApp</label><input id="f-phone" name="phone" type="tel" placeholder="+223 …" value="' + esc(st ? st.phone : "") + '"></div></div>' +
-      '<div class="row"><div><label for="f-group">Format</label><select id="f-group" name="groupId">' + gopts + "</select></div>" +
-      '<div><label for="f-start">Début des cours</label><input id="f-start" name="startDate" type="date" required value="' + esc(st ? st.startDate : DAQ.localYmd(new Date())) + '"></div></div>' +
-      (data.groups.length ? "" : '<p class="muted" style="margin:0">Pour mettre une élève dans un groupe, crée d’abord le groupe dans l’onglet « Groupes ».</p>');
+      '<div class="row"><div><label for="f-group">Format</label><select id="f-group" name="groupId">' + groupOptions(st && st.groupId) + "</select></div>" +
+      '<div><label for="f-start">Début des cours</label><input id="f-start" name="startDate" type="date" required value="' + esc(st ? st.startDate : DAQ.localYmd(new Date())) + '"></div></div>';
   }
   function viewStudents() {
     var act = data.students.filter(function (s) { return !s.graduated; }), grad = data.students.filter(function (s) { return s.graduated; });
     var h = '<div class="row" style="align-items:center;margin-bottom:24px"><h1 style="font-size:44px;flex:1 1 auto">Mes élèves</h1><div style="flex:0 0 auto"><button class="btn" data-act="newOpen">+ Nouvelle élève</button></div></div>';
     if (ui.newOpen) h += '<form class="card soft stack" data-form="newStudent" style="margin-bottom:28px"><h2 style="font-size:28px">Nouvelle élève</h2>' + studentForm(null) +
-      '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn" type="submit">Créer et générer son code</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="newClose">Annuler</button></div></div></form>';
-    if (data.students.length) h += '<form class="card soft row" data-form="importReq" style="align-items:flex-end;margin-bottom:24px"><div style="flex:3 1 320px"><label for="rq-code">E-mail reçu ? Colle ici le code (DAQINS-… ou DAQREQ-…)</label><textarea id="rq-code" name="code" rows="1" placeholder="DAQINS-… ou DAQREQ-…" required></textarea></div><div style="flex:0 0 auto"><button class="btn ghost" type="submit">Importer</button></div><p class="err" id="reqErr" style="flex:1 1 100%;margin:0"></p></form>';
-    if (!data.students.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucune élève pour l’instant.</p><p class="muted">Clique sur « Nouvelle élève » pour créer son code DAQ.</p></div>';
+      '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn" type="submit">Créer et générer ses codes</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="newClose">Annuler</button></div></div></form>';
+    if (!data.students.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucune élève pour l’instant.</p><p class="muted">Accepte une inscription ou clique sur « Nouvelle élève ».</p></div>';
     function card(s) {
-      var p = (s.requests || []).filter(function (r) { return r.status === "pending"; }).length, g = s.groupId && grp(s.groupId);
+      var p = s.requests.filter(function (r) { return r.status === "pending"; }).length, g = s.groupId && grp(s.groupId);
       return '<div class="item"><div><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:26px">' + esc(s.name) + '</span><span class="badge code">' + esc(s.code) + "</span>" +
-        '<span class="badge grey">' + (g ? esc(gLabel(g.name)) : "Individuel") + "</span>" + (p ? '<span class="badge red">' + p + " demande" + (p > 1 ? "s" : "") + "</span>" : "") +
-        (s.dirty && !g ? '<span class="badge">À renvoyer</span>' : "") + (s.graduated ? '<span class="badge green">Diplômée</span>' : "") +
+        '<span class="badge grey">' + (g ? esc(gLabel(g.name)) : "Individuel") + "</span>" + (p ? '<span class="badge red">' + p + " demande" + (p > 1 ? "s" : "") + "</span>" : "") + (s.graduated ? '<span class="badge green">Diplômée</span>' : "") +
         '</div><div class="muted" style="margin-top:4px">' + esc(s.graduated ? "Parcours terminé, alhamdulillah" : nextLabel(calOwner(s))) + '</div></div><button class="btn ghost small" data-act="openS" data-id="' + s.id + '">Ouvrir</button></div>';
     }
     h += '<div class="card"><div class="list">' + act.map(card).join("") + (act.length ? "" : '<p class="muted">Aucune élève en cours.</p>') + "</div></div>";
@@ -439,7 +552,7 @@ var DAQ = (function () {
     return h;
   }
   function requestsBlock(st) {
-    var reqs = (st.requests || []).slice().sort(function (a, b) { return (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) || (b.received || "").localeCompare(a.received || ""); });
+    var reqs = st.requests.slice().sort(function (a, b) { return (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) || (b.received || "").localeCompare(a.received || ""); });
     var h = '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Demandes d’annulation ou de déplacement</h2>';
     h += reqs.length ? '<div class="list">' + reqs.map(function (r) {
       var dt = DAQ.instant(r.date, r.time), what = (r.type === "cancel" ? "Annuler la séance du " : "Déplacer la séance du ") + DAQ.localDateLong(dt) + " à " + DAQ.localTime(dt);
@@ -452,54 +565,25 @@ var DAQ = (function () {
   }
   function viewStudent() {
     var st = stu(ui.sid); if (!st) { ui.tab = "students"; return viewStudents(); }
-    var g = st.groupId && grp(st.groupId);
+    var g = st.groupId && grp(st.groupId), pin = ui.pins[st.id];
     var h = '<button class="btn ghost small" data-act="tab" data-v="students" style="margin-bottom:20px">← Mes élèves</button>';
     h += '<div class="card soft" style="margin-bottom:24px"><div class="row" style="align-items:flex-start"><div style="flex:2 1 320px">' +
       '<h1 style="font-size:42px">' + esc(st.name) + '</h1><div class="big-code">' + esc(st.code) + "</div>" +
       '<p class="muted" style="margin:6px 0 0">' + (g ? esc(gLabel(g.name)) : "Individuel") + (st.phone ? " · WhatsApp " + esc(st.phone) : "") + " · depuis le " + esc(DAQ.dayLabel(st.startDate).replace(/^\S+ /, "")) + (st.graduated ? ' · <span class="badge green">Diplômée</span>' : "") + "</p></div>" +
       '<div style="flex:1 1 220px;display:flex;flex-direction:column;gap:10px;align-items:stretch">' +
-      '<button class="btn" data-act="sendOpen">Envoyer à l’élève</button>' + (g ? '<button class="btn ghost" data-act="openG" data-id="' + g.id + '">Voir le groupe</button>' : "") +
+      (st.phone ? '<button class="btn wa" data-act="waNotify">Lui écrire sur WhatsApp</button>' : "") +
+      '<button class="btn ghost" data-act="resetAccess">' + (pin ? "Renvoyer ses accès" : "Nouveaux accès (code d’activation)") + "</button>" +
+      (g ? '<button class="btn ghost" data-act="openG" data-id="' + g.id + '">Voir le groupe</button>' : "") +
       '<button class="btn ghost" data-act="editOpen">Modifier</button><button class="btn ghost" data-act="grad">' + (st.graduated ? "Réactiver" : "Marquer diplômée") + "</button></div></div>";
-    if (st.dirty) h += '<p class="notice" style="margin:18px 0 0">Des changements n’ont pas encore été envoyés à ' + esc(firstName(st.name)) + ". Clique sur « Envoyer à l’élève ».</p>";
+    if (pin) h += '<p class="notice" style="margin:18px 0 0">Code d’activation de ' + esc(firstName(st.name)) + ' : <b class="code">' + esc(pin) + "</b>. Il n’est affiché qu’une fois : il est dans le message WhatsApp. Elle s’en sert à sa première connexion pour choisir son mot de passe.</p>";
     h += "</div>";
-    if (ui.sendOpen) h += sendBlock("Envoyer son espace personnel", "Ce lien contient son calendrier" + (g ? " (celui du groupe)" : "") + ", ses rapports personnels et la réponse à ses demandes. Il ne s’ouvre qu’avec son code " + esc(st.code) + ".", !!st.phone);
     if (ui.editOpen) h += '<form class="card stack" data-form="editStudent" style="margin-bottom:24px"><h2 style="font-size:28px">Modifier</h2>' + studentForm(st) +
       '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn" type="submit">Enregistrer</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="editClose">Annuler</button></div><div style="flex:0 0 auto;margin-left:auto"><button class="btn danger" type="button" data-act="delStudent">Supprimer l’élève</button></div></div></form>';
     if (g) h += '<div class="card soft" style="margin-bottom:24px"><p style="margin:0">Son calendrier est celui du <b>' + esc(gLabel(g.name)) + '</b>. Les horaires et séances se gèrent dans la page du groupe.</p><p class="muted" style="margin:8px 0 0">' + esc(nextLabel(g)) + '</p><div style="margin-top:12px"><button class="btn ghost small" data-act="openG" data-id="' + g.id + '">Gérer le calendrier du groupe</button></div></div>';
-    else h += scheduleBlock(st) + sessionsBlock(st);
+    else h += zoomBlock(st) + scheduleBlock(st) + sessionsBlock(st);
     h += requestsBlock(st);
     h += reportsBlock(st, "Rapports personnels", g ? "Visibles uniquement par " + esc(firstName(st.name)) + ". Les rapports pour tout le groupe se publient dans la page du groupe." : "");
     return h;
-  }
-
-  /* ---------- Inscriptions ---------- */
-  function importBox() {
-    return '<form class="card soft row" data-form="importReq" style="align-items:flex-end;margin-bottom:24px"><div style="flex:3 1 320px"><label for="rq-code">E-mail reçu ? Colle ici le code (DAQINS-… ou DAQREQ-…)</label><textarea id="rq-code" name="code" rows="1" placeholder="DAQINS-… ou DAQREQ-…" required></textarea></div><div style="flex:0 0 auto"><button class="btn ghost" type="submit">Importer</button></div><p class="err" id="reqErr" style="flex:1 1 100%;margin:0"></p></form>';
-  }
-  function appRow(label, val) { return val && val !== "—" ? '<div><span class="muted">' + label + " :</span> " + esc(val) + "</div>" : ""; }
-  function viewApps() {
-    var h = '<h1 style="font-size:44px;margin-bottom:24px">Inscriptions</h1>' + importBox();
-    var list = data.applications.slice().sort(function (a, b) { return (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) || (b.recu || "").localeCompare(a.recu || ""); });
-    if (!list.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucune inscription importée.</p><p class="muted">Quand tu reçois un e-mail d’inscription, copie le « code d’inscription » qu’il contient et colle-le ci-dessus.</p></div>';
-    return h + list.map(function (a) {
-      var badge = a.status === "pending" ? '<span class="badge red">À traiter</span>' : a.status === "accepted" ? '<span class="badge green">Acceptée</span>' : '<span class="badge grey">Refusée</span>';
-      var c = '<div class="card stack" style="margin-bottom:18px"><div class="row" style="align-items:center"><div style="flex:1 1 auto"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:30px">' + esc(a.prenom) + "</span> " + badge + '</div><div class="muted" style="flex:0 0 auto">Reçue le ' + esc(new Date(a.recu).toLocaleDateString("fr-FR")) + "</div></div>" +
-        '<div class="row" style="gap:6px 28px;line-height:1.7"><div>' + appRow("Âge", a.age) + appRow("WhatsApp", a.whatsapp) + appRow("E-mail", a.email) + appRow("Niveau", a.niveau) + appRow("Recherche", a.objectif) + "</div>" +
-        "<div>" + appRow("Jours", a.jours) + appRow("Heure souhaitée", a.heure) + appRow("Début souhaité", a.date_debut) + appRow("Préférence", a.preference) + appRow("Format", a.format) + appRow("Lieu", a.lieu) + "</div></div>" +
-        (a.motivation && a.motivation !== "—" ? '<div class="sugg"><b>Pourquoi elle fait cette démarche</b>' + DAQ.nl2br(a.motivation) + "</div>" : "");
-      if (a.status === "pending") {
-        if (ui.acceptId === a.id) {
-          var gopts = '<option value="">Individuel</option>' + data.groups.map(function (g) { return '<option value="' + g.id + '">' + esc(gLabel(g.name)) + "</option>"; }).join("");
-          var day = Math.max(1, J.indexOf(String(a.jours || "").split(",")[0].trim()) + 1);
-          c += '<form class="stack soft" data-form="acceptApp" data-id="' + a.id + '" style="padding:18px;border-radius:8px"><h3 style="font-size:24px">Accepter ' + esc(a.prenom) + "</h3>" +
-            '<div class="row"><div><label for="ac-g">Format</label><select id="ac-g" name="groupId">' + gopts + '</select></div><div><label for="ac-start">Début des cours</label><input id="ac-start" name="startDate" type="date" required value="' + esc(/^\d{4}-\d{2}-\d{2}$/.test(a.date_debut || "") ? a.date_debut : DAQ.localYmd(new Date())) + '"></div></div>' +
-            '<div class="row"><div><label for="ac-day">Premier horaire convenu (facultatif)</label><select id="ac-day" name="day"><option value="">Plus tard</option>' + J.map(function (j, i) { return '<option value="' + (i + 1) + '"' + (i + 1 === day && a.heure && a.heure !== "—" ? " selected" : "") + ">" + j + "</option>"; }).join("") + '</select></div><div><label for="ac-time">Heure de Bamako</label><input id="ac-time" name="time" type="time" value="' + esc(/^\d{2}:\d{2}$/.test(a.heure || "") ? a.heure : "") + '"></div></div>' +
-            '<p class="muted" style="margin:0">Son code DAQ est créé, puis WhatsApp s’ouvre sur son numéro (' + esc(a.whatsapp) + ") avec son lien et son code. Tu n’as plus qu’à appuyer sur Envoyer.</p>" +
-            '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn wa" type="submit">Accepter et envoyer sur WhatsApp</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="acceptClose">Annuler</button></div></div><p class="err" id="acErr"></p></form>';
-        } else c += '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-act="acceptOpen" data-id="' + a.id + '">Accepter</button><button class="btn danger" data-act="refuseApp" data-id="' + a.id + '">Refuser</button></div>';
-      } else if (a.status === "accepted" && a.studentId && stu(a.studentId)) c += '<div><button class="btn ghost small" data-act="openS" data-id="' + a.studentId + '">Voir sa fiche (' + esc(stu(a.studentId).code) + ")</button></div>";
-      return c + "</div>";
-    }).join("");
   }
 
   /* ---------- Groupes ---------- */
@@ -510,7 +594,7 @@ var DAQ = (function () {
     if (!data.groups.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucun groupe pour l’instant.</p><p class="muted">Un groupe partage un même calendrier et des rapports communs. Chaque élève garde son propre code.</p></div>';
     return h + '<div class="card"><div class="list">' + data.groups.map(function (g) {
       var m = members(g);
-      return '<div class="item"><div><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:26px">' + esc(g.name) + '</span><span class="badge grey">' + m.length + " élève" + (m.length > 1 ? "s" : "") + "</span>" + (g.dirty ? '<span class="badge">À renvoyer</span>' : "") +
+      return '<div class="item"><div><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:26px">' + esc(g.name) + '</span><span class="badge grey">' + m.length + " élève" + (m.length > 1 ? "s" : "") + "</span>" +
         '</div><div class="muted" style="margin-top:4px">' + esc(nextLabel(g)) + '</div></div><button class="btn ghost small" data-act="openG" data-id="' + g.id + '">Ouvrir</button></div>';
     }).join("") + "</div></div>";
   }
@@ -520,24 +604,18 @@ var DAQ = (function () {
     var h = '<button class="btn ghost small" data-act="tab" data-v="groups" style="margin-bottom:20px">← Mes groupes</button>';
     h += '<div class="card soft" style="margin-bottom:24px"><div class="row" style="align-items:flex-start"><div style="flex:2 1 320px"><h1 style="font-size:42px">' + esc(g.name) + "</h1>" +
       '<p class="muted" style="margin:6px 0 0">' + m.length + " élève" + (m.length > 1 ? "s" : "") + " · depuis le " + esc(DAQ.dayLabel(g.startDate).replace(/^\S+ /, "")) + "</p></div>" +
-      '<div style="flex:1 1 220px;display:flex;flex-direction:column;gap:10px"><button class="btn" data-act="sendOpen"' + (m.length ? "" : " disabled") + '>Envoyer au groupe</button><button class="btn ghost" data-act="editOpen">Renommer</button></div></div>';
-    if (g.dirty && m.length) h += '<p class="notice" style="margin:18px 0 0">Des changements n’ont pas encore été envoyés au groupe. Clique sur « Envoyer au groupe ».</p>';
-    h += "</div>";
-    if (ui.sendOpen) {
-      h += sendBlock("Envoyer le calendrier au groupe", "Un seul lien pour tout le groupe. Poste-le dans votre discussion WhatsApp de groupe, ou envoie-le à chacune ci-dessous. Chaque élève l’ouvre avec <b>son propre code</b>, et toutes voient le même calendrier et les rapports du groupe.", false);
-      h += '<div class="card stack" style="margin:-8px 0 24px"><h3 style="font-size:22px">Ou envoyer à chacune sur son WhatsApp</h3><div class="list">' + m.map(function (s) {
-        return '<div class="item"><span>' + esc(s.name) + ' <span class="muted">' + esc(s.phone || "pas de numéro") + "</span></span>" + (s.phone ? '<button class="btn wa small" data-act="waMember" data-id="' + s.id + '">Envoyer à ' + esc(firstName(s.name)) + "</button>" : "") + "</div>";
-      }).join("") + "</div></div>";
-    }
+      '<div style="flex:1 1 220px;display:flex;flex-direction:column;gap:10px"><button class="btn ghost" data-act="editOpen">Renommer</button></div></div></div>';
     if (ui.editOpen) h += '<form class="card stack" data-form="editGroup" style="margin-bottom:24px"><div class="row"><div><label for="eg-name">Nom du groupe</label><input id="eg-name" name="name" value="' + esc(g.name) + '" required></div><div><label for="eg-start">Début des cours</label><input id="eg-start" name="startDate" type="date" value="' + esc(g.startDate) + '" required></div></div>' +
       '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn" type="submit">Enregistrer</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="editClose">Annuler</button></div><div style="flex:0 0 auto;margin-left:auto"><button class="btn danger" type="button" data-act="delGroup">Supprimer le groupe</button></div></div></form>';
     h += '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Élèves du groupe</h2>';
     h += m.length ? '<div class="list">' + m.map(function (s) {
-      return '<div class="item"><span><b style="font-weight:500">' + esc(s.name) + '</b> <span class="badge code">' + esc(s.code) + '</span></span><span style="display:flex;gap:8px"><button class="btn ghost small" data-act="openS" data-id="' + s.id + '">Fiche</button><button class="btn danger small" data-act="removeMember" data-id="' + s.id + '">Retirer du groupe</button></span></div>';
+      return '<div class="item"><span><b style="font-weight:500">' + esc(s.name) + '</b> <span class="badge code">' + esc(s.code) + '</span></span><span style="display:flex;gap:8px;flex-wrap:wrap">' +
+        (s.phone ? '<button class="btn wa small" data-act="waGroupNotify" data-id="' + s.id + '">Prévenir ' + esc(firstName(s.name)) + "</button>" : "") +
+        '<button class="btn ghost small" data-act="openS" data-id="' + s.id + '">Fiche</button><button class="btn danger small" data-act="removeMember" data-id="' + s.id + '">Retirer</button></span></div>';
     }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucune élève dans ce groupe.</p>';
     if (others.length) h += '<form class="row" data-form="addMember" style="align-items:flex-end"><div><label for="am-s">Ajouter une élève existante</label><select id="am-s" name="sid">' + others.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + " (" + esc(s.code) + ")</option>"; }).join("") + '</select></div><div style="flex:0 0 auto"><button class="btn ghost" type="submit">Ajouter</button></div></form>';
-    h += '<p class="muted" style="margin:0">Pour une nouvelle élève : « Élèves » → « Nouvelle élève », puis choisis ce groupe dans « Format ».</p></div>';
-    h += scheduleBlock(g) + sessionsBlock(g) + reportsBlock(g, "Rapports du groupe", "Visibles par toutes les élèves du groupe.");
+    h += '<p class="muted" style="margin:0">Les changements de calendrier et les rapports apparaissent tout de suite dans l’espace de chaque élève. « Prévenir » ouvre WhatsApp pour lui dire de regarder.</p></div>';
+    h += zoomBlock(g) + scheduleBlock(g) + sessionsBlock(g) + reportsBlock(g, "Rapports du groupe", "Visibles par toutes les élèves du groupe.");
     return h;
   }
 
@@ -557,210 +635,230 @@ var DAQ = (function () {
       '<div class="legend"><span><i style="background:#690404"></i>Cours</span><span><i style="background:#D4A648"></i>Déplacé / ponctuel</span><span><i style="background:#DDD"></i>Annulé</span><span><i style="background:#fff;border:1px solid #690404"></i>Groupe</span>' + (DAQ.sameTz() ? "" : "<span>Heures affichées chez toi</span>") + "</div>";
   }
 
-  /* ---------- Sauvegarde ---------- */
-  function viewSave() {
-    return '<div class="stack" style="max-width:680px"><h1 style="font-size:44px">Sauvegarde</h1>' +
-      '<p style="margin:0;line-height:1.7">Toutes tes données (élèves, groupes, codes, horaires, rapports) sont enregistrées <b>sur cet appareil uniquement</b>. Télécharge une sauvegarde chaque semaine et garde-la en lieu sûr. Si tu changes d’ordinateur ou que le navigateur est vidé, tu pourras tout restaurer.</p>' +
-      '<div><button class="btn" data-act="backup">Télécharger une sauvegarde</button></div>' +
-      '<div class="card soft stack"><h2 style="font-size:26px">Restaurer</h2><p class="muted" style="margin:0">Remplace les données de cet appareil par celles du fichier.</p><input type="file" id="restoreFile" accept="application/json,.json"><p class="err" id="restoreErr"></p></div>' +
-      '<p class="muted">' + data.students.length + " élève(s) · " + data.groups.length + " groupe(s)" + (data.lastBackup ? " · dernière sauvegarde le " + esc(new Date(data.lastBackup).toLocaleDateString("fr-FR")) : " · aucune sauvegarde pour l’instant") + "</p></div>";
+  /* ---------- Supports de cours ---------- */
+  function viewMaterials() {
+    var opts = '<option value="all">Toutes les élèves</option>' + data.groups.map(function (g) { return '<option value="g:' + g.id + '">' + esc(gLabel(g.name)) + "</option>"; }).join("") +
+      data.students.filter(function (s) { return !s.graduated; }).map(function (s) { return '<option value="s:' + s.id + '">' + esc(s.name) + " (" + esc(s.code) + ")</option>"; }).join("");
+    var h = '<h1 style="font-size:44px;margin-bottom:24px">Supports de cours</h1>' +
+      '<form class="card soft stack" data-form="addMaterial" style="margin-bottom:28px"><h2 style="font-size:28px">Ajouter un document</h2>' +
+      '<div class="row"><div><label for="mt-title">Titre</label><input id="mt-title" name="title" required placeholder="ex. Livre Al-Qāʿida An-Nūrāniyya"></div><div><label for="mt-for">Pour qui ?</label><select id="mt-for" name="for">' + opts + "</select></div></div>" +
+      '<div><label for="mt-file">Fichier (PDF, image, audio…)</label><input id="mt-file" name="file" type="file" required></div>' +
+      '<div><button class="btn" type="submit">Publier le document</button></div></form>';
+    if (!data.materials.length) return h + '<p class="muted">Aucun document publié pour l’instant.</p>';
+    return h + '<div class="card"><div class="list">' + data.materials.map(function (m) {
+      var who = m.group_id ? (grp(m.group_id) ? gLabel(grp(m.group_id).name) : "Groupe") : m.student_id ? (stu(m.student_id) ? stu(m.student_id).name : "Élève") : "Toutes les élèves";
+      return '<div class="item"><span><a href="' + esc(m.url) + '" target="_blank" rel="noopener">' + esc(m.title) + '</a> <span class="badge grey">' + esc(who) + '</span></span><button class="btn danger small" data-act="delMaterial" data-id="' + m.id + '">Supprimer</button></div>';
+    }).join("") + "</div></div>";
   }
 
-  /* ---------- Logique ---------- */
-  async function newCode() {
-    var used = {}; data.students.forEach(function (s) { used[s.code] = 1; });
-    for (var i = 0; i < 3000; i++) {
-      var c = "DAQ" + (100 + Math.floor(Math.random() * 900));
-      if (used[c]) continue;
-      if (await DAQ.sha("daq-admin:" + c) === data.adminHash) continue;
-      return c;
-    }
-    return "DAQ" + Date.now().toString().slice(-5);
+  /* ---------- Réglages : places, liste d'attente, sauvegarde ---------- */
+  function viewSave() {
+    var s = data.settings, ind = data.students.filter(function (x) { return !x.groupId && !x.graduated; }).length, grpN = data.students.filter(function (x) { return x.groupId && !x.graduated; }).length;
+    var h = '<h1 style="font-size:44px;margin-bottom:24px">Réglages</h1>' +
+      '<form class="card stack" data-form="saveSettings" style="margin-bottom:24px"><h2 style="font-size:30px">Places disponibles</h2>' +
+      '<p class="muted" style="margin:0">Quand une formule est complète, le site affiche simplement « Les inscriptions sont fermées pour le moment » et propose la liste d’attente. Personne ne voit les chiffres.</p>' +
+      '<div class="row"><div><label for="st-ind">Places en individuel</label><input id="st-ind" name="individual_limit" type="number" min="0" max="200" value="' + s.individual_limit + '"></div>' +
+      '<div><label for="st-gc">Nombre de groupes</label><input id="st-gc" name="group_count" type="number" min="0" max="50" value="' + s.group_count + '"></div>' +
+      '<div><label for="st-gs">Élèves par groupe</label><input id="st-gs" name="group_size" type="number" min="1" max="50" value="' + s.group_size + '"></div></div>' +
+      '<p style="margin:0">Actuellement : <b>' + ind + " / " + s.individual_limit + "</b> en individuel " + (ind >= s.individual_limit ? '<span class="badge red">Complet</span>' : '<span class="badge green">Ouvert</span>') +
+      " · <b>" + grpN + " / " + (s.group_count * s.group_size) + "</b> en groupe " + (grpN >= s.group_count * s.group_size ? '<span class="badge red">Complet</span>' : '<span class="badge green">Ouvert</span>') + "</p>" +
+      '<div><button class="btn" type="submit">Enregistrer</button></div></form>';
+    h += '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Liste d’attente</h2>';
+    h += data.waitlist.length ? '<div class="list">' + data.waitlist.map(function (w) {
+      var d = w.data || {};
+      return '<div class="item"><span><b style="font-weight:500">' + esc(d.prenom || "—") + "</b> " + (d.whatsapp ? '<span class="muted">' + esc(d.whatsapp) + "</span> " : "") + (d.preference ? '<span class="badge grey">' + esc(d.preference) + "</span> " : "") +
+        '<span class="muted">· ' + esc(new Date(w.created_at).toLocaleDateString("fr-FR")) + '</span></span><span style="display:flex;gap:8px">' +
+        (d.whatsapp ? '<button class="btn wa small" data-act="waWait" data-id="' + w.id + '">WhatsApp</button>' : "") + (d.age ? '<button class="btn ghost small" data-act="waitToApp" data-id="' + w.id + '">Passer en inscription</button>' : "") +
+        '<button class="btn danger small" data-act="delWait" data-id="' + w.id + '">Retirer</button></span></div>';
+    }).join("") + "</div>" : '<p class="muted" style="margin:0">Personne sur la liste d’attente.</p>';
+    h += "</div>";
+    h += '<form class="card stack" data-form="changePw" style="margin-bottom:24px;max-width:680px"><h2 style="font-size:30px">Mon mot de passe admin</h2>' +
+      '<div class="row"><div><label for="pw1">Nouveau mot de passe</label><input id="pw1" name="pw" type="password" minlength="8" required autocomplete="new-password"></div>' +
+      '<div><label for="pw2">Confirme-le</label><input id="pw2" name="pw2" type="password" minlength="8" required autocomplete="new-password"></div></div>' +
+      '<div><button class="btn ghost" type="submit">Changer mon mot de passe</button></div></form>';
+    return h + '<div class="stack" style="max-width:680px"><h2 style="font-size:30px">Sauvegarde</h2>' +
+      '<p style="margin:0;line-height:1.7">Tes données sont enregistrées en ligne, dans ta base Supabase : tu les retrouves sur n’importe quel appareil en te connectant. Le plan gratuit ne fait pas de sauvegarde automatique, alors télécharge une copie de temps en temps (par exemple une fois par mois) et garde-la en lieu sûr.</p>' +
+      '<div><button class="btn" data-act="backup">Télécharger une copie de mes données</button></div>' +
+      '<p class="muted">' + data.students.length + " élève(s) · " + data.groups.length + " groupe(s) · " + data.applications.length + " inscription(s)</p></div>";
   }
+
+  /* ---------- Exceptions de calendrier ---------- */
   function splitKey(k) { var p = String(k).split("T"); return { date: p[0], time: p[1] }; }
   function slotDuration(o, date, time) {
     var d = DAQ.parseYmd(date), wd = d.getUTCDay() === 0 ? 7 : d.getUTCDay();
-    var s = (o.schedule || []).filter(function (x) { return +x.day === wd && x.time === time; })[0];
+    var s = o.schedule.filter(function (x) { return +x.day === wd && x.time === time; })[0];
     return s ? s.duration : 60;
   }
   function applyChange(o, r) {
-    o.exceptions = (o.exceptions || []).filter(function (e) { return !(e.date === r.date && e.time === r.time && e.type !== "extra"); });
+    o.exceptions = o.exceptions.filter(function (e) { return !(e.date === r.date && e.time === r.time && e.type !== "extra"); });
     if (r.type === "cancel") o.exceptions.push({ type: "cancel", date: r.date, time: r.time });
     else o.exceptions.push({ type: "move", date: r.date, time: r.time, newDate: r.newDate, newTime: r.newTime, duration: slotDuration(o, r.date, r.time) });
-    calChanged(o);
   }
-  function calPayload(o) { return { startDate: o.startDate, schedule: o.schedule || [], exceptions: o.exceptions || [], updated: o.calUpdated || o.created || now() }; }
-  function reqPayload(r, code) { return { id: r.id, code: code, type: r.type, date: r.date, time: r.time, newDate: r.newDate, newTime: r.newTime, status: r.status }; }
-  async function buildMessage() {
-    var inc = document.getElementById("incCode"), withCode = inc && inc.checked, base = new URL("portail.html", location.href).href.split("#")[0] + "#d=";
-    if (ui.tab === "student") {
-      var st = stu(ui.sid), g = st.groupId && grp(st.groupId);
-      var p = { v: 2, kind: "perso", code: st.code, name: st.name, groupName: g ? g.name : null, cal: calPayload(g || st), reports: st.reports || [],
-        requests: (st.requests || []).map(function (r) { return reqPayload(r, st.code); }), graduated: !!st.graduated, updated: now() };
-      var link = base + await DAQ.pack(p, [st.code]);
-      ui.msg = "Assalamu alaykum " + firstName(st.name) + ",\n\nVoici ton espace Dār al-Qulūb à jour (calendrier, rapports et suggestions) :\n" + link + "\n\n" +
-        (withCode ? "Ton code personnel : " + st.code + "\nGarde-le précieusement, il te servira jusqu’à la fin de ton parcours, in shāʾ Allāh." : "Ouvre le lien et connecte-toi avec ton code personnel DAQ.");
-    } else {
-      var gr = grp(ui.gid), m = members(gr, true), names = {}, reqs = [], grads = [];
-      m.forEach(function (s) { names[s.code] = firstName(s.name); if (s.graduated) grads.push(s.code); (s.requests || []).forEach(function (r) { reqs.push(reqPayload(r, s.code)); }); });
-      var gp = { v: 2, kind: "group", groupId: gr.id, groupName: gr.name, names: names, cal: calPayload(gr), reports: gr.reports || [], requests: reqs, graduated: grads, updated: now() };
-      var glink = base + await DAQ.pack(gp, members(gr).map(function (s) { return s.code; }));
-      ui.msg = "Assalamu alaykum à toutes,\n\nVoici le calendrier du groupe " + gr.name + " à jour, avec les rapports du groupe :\n" + glink + "\n\nChacune l’ouvre avec son propre code personnel DAQ." +
-        (withCode ? "\n\n" + members(gr).map(function (s) { return firstName(s.name) + " : " + s.code; }).join("\n") : "");
-    }
-    var box = document.getElementById("msgBox"); if (box) box.value = ui.msg;
+  function newCode() {
+    var used = {}; data.students.forEach(function (s) { used[s.code] = 1; });
+    for (var i = 0; i < 3000; i++) { var c = "DAQ" + (100 + Math.floor(Math.random() * 900)); if (!used[c]) return c; }
+    return "DAQ" + Date.now().toString().slice(-5);
+  }
+  async function createStudent(v, appId) {
+    var row = await SB.insert("students", { code: newCode(), name: v.name, phone: v.phone || null, group_id: v.groupId || null, start_date: v.startDate, application_id: appId || null });
+    var st = mapStudent(row); data.students.push(st);
+    var pin = newPin(); await SB.adminRpc("admin_set_pin", { p_student: st.id, p_pin: pin }); ui.pins[st.id] = pin;
+    return st;
   }
 
-  document.addEventListener("click", async function (ev) {
-    var el = ev.target.closest("[data-act]"); if (!el) return;
-    var a = el.getAttribute("data-act"), o = el.getAttribute("data-o") ? ownerFrom(el.getAttribute("data-o")) : null, st = stu(ui.sid), g = grp(ui.gid);
-    if (a === "regen") { buildMessage(); return; }
+  /* ---------- Événements ---------- */
+  document.addEventListener("click", function (ev) {
+    var el = ev.target.closest("[data-act]"); if (!el || ui.busy) return;
+    var a = el.getAttribute("data-act"), o = el.getAttribute("data-o") ? ownerFrom(el.getAttribute("data-o")) : null, st = stu(ui.sid), g = grp(ui.gid), id = el.getAttribute("data-id");
     ev.preventDefault();
     switch (a) {
-      case "lock": try { sessionStorage.removeItem("daq_admin_ok"); } catch (e) {} break;
-      case "tab": ui.tab = el.getAttribute("data-v"); ui.sendOpen = ui.editOpen = ui.extraOpen = ui.newOpen = false; ui.moveKey = null; break;
+      case "lock": SB.signOut(); return renderLock();
+      case "refresh": return run(loadAll, "Données à jour.");
+      case "tab": ui.tab = el.getAttribute("data-v"); ui.editOpen = ui.extraOpen = ui.newOpen = false; ui.moveKey = null; break;
       case "newOpen": ui.newOpen = true; break;
       case "newClose": ui.newOpen = false; break;
-      case "openS": ui.sid = el.getAttribute("data-id"); ui.tab = "student"; ui.sendOpen = ui.editOpen = ui.extraOpen = false; ui.moveKey = null; window.scrollTo(0, 0); break;
-      case "openG": ui.gid = el.getAttribute("data-id"); ui.tab = "group"; ui.sendOpen = ui.editOpen = ui.extraOpen = false; ui.moveKey = null; window.scrollTo(0, 0); break;
-      case "sendOpen": ui.sendOpen = !ui.sendOpen; ui.msg = ""; render(); if (ui.sendOpen) { var cb = document.getElementById("incCode"); if (cb) cb.checked = ui.tab === "student" ? !st.lastSent : !g.lastSent; await buildMessage(); } return;
+      case "openS": ui.sid = id; ui.tab = "student"; ui.editOpen = ui.extraOpen = false; ui.moveKey = null; window.scrollTo(0, 0); break;
+      case "openG": ui.gid = id; ui.tab = "group"; ui.editOpen = ui.extraOpen = false; ui.moveKey = null; window.scrollTo(0, 0); break;
       case "editOpen": ui.editOpen = !ui.editOpen; break;
       case "editClose": ui.editOpen = false; break;
       case "extraOpen": ui.extraOpen = !ui.extraOpen; break;
-      case "grad": st.graduated = !st.graduated; touch(st); if (st.groupId && grp(st.groupId)) touch(grp(st.groupId)); break;
-      case "delStudent":
-        if (!confirm("Supprimer " + st.name + " (" + st.code + ") et tout son historique ? Cette action est définitive.")) return;
-        data.students = data.students.filter(function (s) { return s.id !== st.id; }); save(); ui.tab = "students"; break;
-      case "delGroup":
-        if (!confirm("Supprimer le groupe " + g.name + " ? Ses élèves repassent en cours individuel (sans horaires).")) return;
-        members(g, true).forEach(function (s) { s.groupId = null; s.dirty = true; });
-        data.groups = data.groups.filter(function (x) { return x.id !== g.id; }); save(); ui.tab = "groups"; break;
-      case "removeMember": var rm = stu(el.getAttribute("data-id")); rm.groupId = null; rm.dirty = true; touch(g); break;
-      case "delSlot": o.schedule = o.schedule.filter(function (s) { return s.id !== el.getAttribute("data-id"); }); calChanged(o); break;
-      case "cancelOcc": applyChange(o, Object.assign({ type: "cancel" }, splitKey(el.getAttribute("data-k")))); break;
       case "moveOpen": ui.moveKey = ui.moveKey === el.getAttribute("data-k") ? null : el.getAttribute("data-k"); break;
-      case "restore": var r0 = splitKey(el.getAttribute("data-k")); o.exceptions = (o.exceptions || []).filter(function (e) { return !(e.date === r0.date && e.time === r0.time && e.type !== "extra"); }); calChanged(o); break;
-      case "restoreMove": var f = splitKey(el.getAttribute("data-f")); o.exceptions = (o.exceptions || []).filter(function (e) { return !(e.type === "move" && e.date === f.date && e.time === f.time); }); calChanged(o); break;
-      case "delExtra": var x = splitKey(el.getAttribute("data-k")); o.exceptions = (o.exceptions || []).filter(function (e) { return !(e.type === "extra" && e.date === x.date && e.time === x.time); }); calChanged(o); break;
-      case "approve": case "refuse":
-        var rq = st.requests.filter(function (r) { return r.id === el.getAttribute("data-id"); })[0];
-        rq.status = a === "approve" ? "approved" : "refused";
-        if (a === "approve") applyChange(calOwner(st), rq); else { st.dirty = true; if (st.groupId && grp(st.groupId)) grp(st.groupId).dirty = true; save(); }
-        break;
-      case "delReport": if (!confirm("Supprimer ce rapport ?")) return; o.reports = o.reports.filter(function (r) { return r.id !== el.getAttribute("data-id"); }); touch(o); break;
-      case "wa":
-        var phone = ui.tab === "student" ? waNum(st.phone) : "";
-        window.open("https://wa.me/" + phone + "?text=" + encodeURIComponent(ui.msg), "_blank"); return;
-      case "waMember":
-        var mem = stu(el.getAttribute("data-id"));
-        window.open("https://wa.me/" + waNum(mem.phone) + "?text=" + encodeURIComponent(ui.msg), "_blank"); return;
-      case "acceptOpen": ui.acceptId = el.getAttribute("data-id"); break;
+      case "acceptOpen": ui.acceptId = id; break;
       case "acceptClose": ui.acceptId = null; break;
-      case "refuseApp":
-        var ra = data.applications.filter(function (x) { return x.id === el.getAttribute("data-id"); })[0];
-        if (!confirm("Refuser l’inscription de " + ra.prenom + " ?")) return;
-        ra.status = "refused"; save(); break;
-      case "copyMsg":
-        try { await navigator.clipboard.writeText(ui.msg); } catch (e) { var b = document.getElementById("msgBox"); b.select(); document.execCommand("copy"); }
-        document.getElementById("copyOk").textContent = "Message copié."; return;
-      case "sendDone":
-        var tgt = ui.tab === "student" ? st : g; tgt.dirty = false; tgt.lastSent = now();
-        if (ui.tab === "group") members(g).forEach(function (s) { if (!(s.reports || []).length) s.dirty = false; });
-        save(); ui.sendOpen = false; break;
       case "calPrev": ui.calM--; if (ui.calM < 0) { ui.calM = 11; ui.calY--; } break;
       case "calNext": ui.calM++; if (ui.calM > 11) { ui.calM = 0; ui.calY++; } break;
+      case "waNotify": waOpen(st.phone, "Assalamu alaykum " + firstName(st.name) + ",\n\n"); return;
+      case "waGroupNotify": var gm = stu(id); waOpen(gm.phone, "Assalamu alaykum " + firstName(gm.name) + ",\n\nLe calendrier de ton groupe a été mis à jour. Tu peux le voir dans ton espace : " + portalUrl()); return;
+      case "resetAccess":
+        if (!ui.pins[st.id] && !confirm("Créer un nouveau code d’activation pour " + st.name + " ? Son mot de passe actuel ne marchera plus : elle devra en choisir un nouveau.")) return;
+        var win = window.open("about:blank", "_blank");
+        return run(async function () {
+          var pin = ui.pins[st.id];
+          if (!pin) { pin = newPin(); await SB.adminRpc("admin_set_pin", { p_student: st.id, p_pin: pin }); ui.pins[st.id] = pin; }
+          if (st.phone) waOpen(st.phone, accessMessage(st, pin), win); else if (win) win.close();
+        });
+      case "grad": return run(async function () { await SB.update("students", st.id, { graduated: !st.graduated }); st.graduated = !st.graduated; });
+      case "delStudent":
+        if (!confirm("Supprimer " + st.name + " (" + st.code + ") et tout son historique ? Cette action est définitive.")) return;
+        return run(async function () { await SB.remove("students", st.id); data.students = data.students.filter(function (s) { return s.id !== st.id; }); ui.tab = "students"; });
+      case "delGroup":
+        if (!confirm("Supprimer le " + gLabel(g.name) + " ? Ses élèves repassent en cours individuel (sans horaires).")) return;
+        return run(async function () { await SB.remove("groups", g.id); members(g, true).forEach(function (s) { s.groupId = null; }); data.groups = data.groups.filter(function (x) { return x.id !== g.id; }); ui.tab = "groups"; });
+      case "removeMember": var rm = stu(id); return run(async function () { await SB.update("students", rm.id, { group_id: null }); rm.groupId = null; });
+      case "delSlot": return run(async function () { o.schedule = o.schedule.filter(function (s) { return s.id !== id; }); await persistCal(o); });
+      case "cancelOcc": return run(async function () { applyChange(o, Object.assign({ type: "cancel" }, splitKey(el.getAttribute("data-k")))); await persistCal(o); });
+      case "restore": return run(async function () { var r0 = splitKey(el.getAttribute("data-k")); o.exceptions = o.exceptions.filter(function (e) { return !(e.date === r0.date && e.time === r0.time && e.type !== "extra"); }); await persistCal(o); });
+      case "restoreMove": return run(async function () { var f = splitKey(el.getAttribute("data-f")); o.exceptions = o.exceptions.filter(function (e) { return !(e.type === "move" && e.date === f.date && e.time === f.time); }); await persistCal(o); });
+      case "delExtra": return run(async function () { var x = splitKey(el.getAttribute("data-k")); o.exceptions = o.exceptions.filter(function (e) { return !(e.type === "extra" && e.date === x.date && e.time === x.time); }); await persistCal(o); });
+      case "approve": case "refuse":
+        var rq = st.requests.filter(function (r) { return r.id === id; })[0];
+        return run(async function () {
+          if (a === "approve") { var ow = calOwner(st); applyChange(ow, rq); await persistCal(ow); }
+          await SB.update("requests", rq.id, { status: a === "approve" ? "approved" : "refused" }); rq.status = a === "approve" ? "approved" : "refused";
+        }, a === "approve" ? "Demande approuvée : le calendrier est mis à jour pour l’élève." : "Demande refusée.");
+      case "delApp":
+        var da = data.applications.filter(function (x) { return x.id === id; })[0];
+        if (!confirm("Supprimer définitivement l’inscription de " + (da.prenom || "cette personne") + " ?")) return;
+        return run(async function () { await SB.remove("applications", da.id); data.applications = data.applications.filter(function (x) { return x.id !== da.id; }); }, "Inscription supprimée.");
+      case "delMaterial":
+        var dm = data.materials.filter(function (x) { return x.id === id; })[0];
+        if (!confirm("Supprimer « " + dm.title + " » ? Les élèves ne pourront plus le télécharger.")) return;
+        return run(async function () { if (dm.path) await SB.removeFile(dm.path); await SB.remove("materials", dm.id); data.materials = data.materials.filter(function (x) { return x.id !== dm.id; }); });
+      case "waWait":
+        var ww = data.waitlist.filter(function (x) { return x.id === id; })[0];
+        waOpen(ww.data.whatsapp, "Assalamu alaykum " + firstName(ww.data.prenom) + ",\n\nUne place vient de se libérer à Dār al-Qulūb ! "); return;
+      case "waitToApp":
+        var wa = data.waitlist.filter(function (x) { return x.id === id; })[0];
+        return run(async function () {
+          var row = await SB.insert("applications", { data: wa.data }); await SB.remove("waitlist", wa.id);
+          data.waitlist = data.waitlist.filter(function (x) { return x.id !== wa.id; });
+          data.applications.unshift(Object.assign({}, row.data, { id: row.id, status: row.status, studentId: null, recu: row.created_at })); ui.tab = "apps";
+        }, "Elle est maintenant dans les inscriptions : tu peux l’accepter.");
+      case "delWait":
+        if (!confirm("Retirer cette personne de la liste d’attente ?")) return;
+        return run(async function () { await SB.remove("waitlist", id); data.waitlist = data.waitlist.filter(function (x) { return x.id !== id; }); });
+      case "refuseApp":
+        var ra = data.applications.filter(function (x) { return x.id === id; })[0];
+        if (!confirm("Refuser l’inscription de " + ra.prenom + " ?")) return;
+        return run(async function () { await SB.update("applications", ra.id, { status: "refused" }); ra.status = "refused"; });
+      case "delReport": if (!confirm("Supprimer ce rapport ?")) return;
+        return run(async function () { await SB.remove("reports", id); o.reports = o.reports.filter(function (r) { return r.id !== id; }); });
       case "backup":
-        data.lastBackup = now(); save();
         var url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-        var ln = document.createElement("a"); ln.href = url; ln.download = "dar-al-qulub-sauvegarde-" + DAQ.localYmd(new Date()) + ".json"; document.body.appendChild(ln); ln.click(); ln.remove();
-        setTimeout(function () { URL.revokeObjectURL(url); }, 2000); break;
+        var ln = document.createElement("a"); ln.href = url; ln.download = "dar-al-qulub-copie-" + DAQ.localYmd(new Date()) + ".json"; document.body.appendChild(ln); ln.click(); ln.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 2000); return;
     }
     render();
   });
 
-  document.addEventListener("change", function (ev) {
-    if (ev.target.id !== "restoreFile" || !ev.target.files[0]) return;
-    var fr = new FileReader();
-    fr.onload = function () {
-      try {
-        var d = JSON.parse(fr.result); if (!d || !Array.isArray(d.students)) throw 0;
-        if (!confirm("Remplacer les données de cet appareil par cette sauvegarde (" + d.students.length + " élève(s)) ?")) return;
-        d.groups = d.groups || []; data = d; save(); ui.tab = "students"; render();
-      } catch (e) { document.getElementById("restoreErr").textContent = "Ce fichier n’est pas une sauvegarde Dār al-Qulūb valide."; }
-    };
-    fr.readAsText(ev.target.files[0]);
-  });
-
-  document.addEventListener("submit", async function (ev) {
-    var f = ev.target, kind = f.getAttribute("data-form"); if (!kind) return;
+  document.addEventListener("submit", function (ev) {
+    var f = ev.target, kind = f.getAttribute("data-form"); if (!kind || ui.busy) return;
     ev.preventDefault();
-    var waWin = kind === "acceptApp" ? window.open("about:blank", "_blank") : null; // ouvert tout de suite pour ne pas être bloqué
     var v = {}; new FormData(f).forEach(function (val, k) { v[k] = typeof val === "string" ? val.trim() : val; });
     var o = f.getAttribute("data-o") ? ownerFrom(f.getAttribute("data-o")) : null, st = stu(ui.sid), g = grp(ui.gid);
     switch (kind) {
-      case "adminSetup":
-        if (v.digits !== v.digits2) { document.getElementById("lockErr").textContent = "Les chiffres ne sont pas identiques."; return; }
-        data.adminHash = await DAQ.sha("daq-admin:DAQ" + v.digits); save(); try { sessionStorage.setItem("daq_admin_ok", "1"); } catch (e) {}
-        alert("Ton code admin est DAQ" + v.digits + ". Note-le bien."); break;
-      case "adminLogin":
-        if (await DAQ.sha("daq-admin:" + v.code.toUpperCase().replace(/\s+/g, "")) !== data.adminHash) { document.getElementById("lockErr").textContent = "Code incorrect."; return; }
-        try { sessionStorage.setItem("daq_admin_ok", "1"); } catch (e) {} break;
-      case "newStudent":
-        var s = { id: DAQ.uid(), code: await newCode(), name: v.name, phone: v.phone, groupId: v.groupId || null, startDate: v.startDate, schedule: [], exceptions: [], reports: [], requests: [], graduated: false, created: now(), calUpdated: now(), dirty: true };
-        data.students.push(s); if (s.groupId && grp(s.groupId)) grp(s.groupId).dirty = true;
-        save(); ui.newOpen = false; ui.sid = s.id; ui.tab = "student"; break;
-      case "editStudent":
-        if ((st.groupId || "") !== (v.groupId || "")) { if (st.groupId && grp(st.groupId)) grp(st.groupId).dirty = true; if (v.groupId && grp(v.groupId)) grp(v.groupId).dirty = true; st.calUpdated = now(); }
-        st.name = v.name; st.phone = v.phone; st.groupId = v.groupId || null; st.startDate = v.startDate; ui.editOpen = false; touch(st); break;
-      case "newGroup":
-        var ng = { id: DAQ.uid(), name: v.name, startDate: v.startDate, schedule: [], exceptions: [], reports: [], created: now(), calUpdated: now(), dirty: true };
-        data.groups.push(ng); save(); ui.newOpen = false; ui.gid = ng.id; ui.tab = "group"; break;
-      case "editGroup": g.name = v.name; g.startDate = v.startDate; ui.editOpen = false; calChanged(g); break;
-      case "addMember": var am = stu(v.sid); am.groupId = g.id; am.dirty = true; am.calUpdated = now(); touch(g); break;
-      case "addSlot": o.schedule = o.schedule || []; o.schedule.push({ id: DAQ.uid(), day: +v.day, time: v.time, duration: +v.duration }); o.schedule.sort(function (a, b) { return a.day - b.day || a.time.localeCompare(b.time); }); calChanged(o); break;
-      case "addExtra": o.exceptions = o.exceptions || []; o.exceptions.push({ type: "extra", date: v.date, time: v.time, duration: 60 }); ui.extraOpen = false; calChanged(o); break;
-      case "moveOcc": var k = splitKey(f.getAttribute("data-k")); applyChange(o, { type: "move", date: k.date, time: k.time, newDate: v.date, newTime: v.time }); ui.moveKey = null; break;
-      case "importReq":
-        try {
-          var rawCode = v.code.replace(/\s+/g, "");
-          if (/DAQINS-/.test(rawCode)) {
-            var ins = DAQ.decodePlain(rawCode.replace(/^.*DAQINS-/, ""));
-            if (!ins || ins.t !== "daq-ins") throw 0;
-            if (!data.applications.some(function (x) { return x.id === ins.id; })) { ins.status = "pending"; data.applications.push(ins); }
-            save(); ui.tab = "apps"; break;
-          }
-          var r = DAQ.decodePlain(rawCode.replace(/^.*DAQREQ-/, ""));
-          if (!r || r.t !== "daq-req") throw 0;
-          var target = data.students.filter(function (x) { return x.code === String(r.code).toUpperCase(); })[0];
-          if (!target) { document.getElementById("reqErr").textContent = "Aucune élève avec le code " + r.code + "."; return; }
-          target.requests = target.requests || [];
-          if (!target.requests.some(function (x) { return x.id === r.id; })) target.requests.push({ id: r.id, type: r.type, date: r.date, time: r.time, newDate: r.newDate, newTime: r.newTime, reason: r.reason, status: "pending", received: now() });
-          save(); ui.sid = target.id; ui.tab = "student";
-        } catch (e) { document.getElementById("reqErr").textContent = "Ce code n’est pas valide. Copie-le en entier depuis l’e-mail."; return; }
-        break;
+      case "login":
+        var email = String(v.code).toLowerCase().replace(/\s+/g, "").replace(/^daq[-_]?/, "daq-") + "@daralqulub.app";
+        app.querySelector("button[type=submit]").disabled = true;
+        SB.signIn(email, v.password).then(function () { return loadAll(); }).then(function () { render(); })
+          .catch(function (e) { SB.signOut(); renderLock(e.status === 400 ? "Code ou mot de passe incorrect." : "Connexion impossible : " + e.message); });
+        return;
       case "acceptApp":
+        var waWin = window.open("about:blank", "_blank"); // ouvert tout de suite pour ne pas être bloqué
         var ap = data.applications.filter(function (x) { return x.id === f.getAttribute("data-id"); })[0];
-        var ns = { id: DAQ.uid(), code: await newCode(), name: ap.prenom, phone: ap.whatsapp, groupId: v.groupId || null, startDate: v.startDate, schedule: [], exceptions: [], reports: [], requests: [], graduated: false, created: now(), calUpdated: now(), dirty: false, fromApp: ap.id };
-        if (v.day && v.time) {
-          var tgt = ns.groupId && grp(ns.groupId) ? grp(ns.groupId) : ns;
-          if (!(tgt.schedule || []).some(function (x) { return +x.day === +v.day && x.time === v.time; })) { tgt.schedule = tgt.schedule || []; tgt.schedule.push({ id: DAQ.uid(), day: +v.day, time: v.time, duration: 60 }); tgt.calUpdated = now(); }
-        }
-        data.students.push(ns); if (ns.groupId && grp(ns.groupId)) grp(ns.groupId).dirty = true;
-        ap.status = "accepted"; ap.studentId = ns.id; ui.acceptId = null; save();
-        ui.sid = ns.id; ui.tab = "student";
-        var pl = { v: 2, kind: "perso", code: ns.code, name: ns.name, groupName: ns.groupId && grp(ns.groupId) ? grp(ns.groupId).name : null, cal: calPayload(ns.groupId && grp(ns.groupId) ? grp(ns.groupId) : ns), reports: [], requests: [], graduated: false, updated: now() };
-        var wl = new URL("portail.html", location.href).href.split("#")[0] + "#d=" + await DAQ.pack(pl, [ns.code]);
-        var wmsg = "Assalamu alaykum " + firstName(ns.name) + ",\n\nTon inscription à Dār al-Qulūb est acceptée, alhamdulillah !\n\nVoici ton espace personnel (calendrier, rapports et suggestions) :\n" + wl + "\n\nTon code personnel : " + ns.code + "\nGarde-le précieusement, il te servira jusqu’à la fin de ton parcours, in shāʾ Allāh.";
-        var wurl = "https://wa.me/" + waNum(ns.phone) + "?text=" + encodeURIComponent(wmsg);
-        ns.lastSent = now(); save();
-        if (waWin) waWin.location.href = wurl; else { ui.sendOpen = true; ui.msg = wmsg; }
-        break;
-      case "addReport": o.reports = o.reports || []; o.reports.push({ id: DAQ.uid(), date: v.date, content: v.content, suggestions: v.suggestions }); touch(o); break;
+        return run(async function () {
+          var ns = await createStudent({ name: ap.prenom, phone: ap.whatsapp, groupId: v.groupId, startDate: v.startDate }, ap.id);
+          if (v.day && v.time) {
+            var tgt = calOwner(ns);
+            if (!tgt.schedule.some(function (x) { return +x.day === +v.day && x.time === v.time; })) { tgt.schedule.push({ id: DAQ.uid(), day: +v.day, time: v.time, duration: 60 }); await persistCal(tgt); }
+          }
+          await SB.update("applications", ap.id, { status: "accepted", student_id: ns.id }); ap.status = "accepted"; ap.studentId = ns.id;
+          ui.acceptId = null; ui.sid = ns.id; ui.tab = "student";
+          if (ns.phone) waOpen(ns.phone, accessMessage(ns, ui.pins[ns.id]), waWin); else if (waWin) waWin.close();
+        }, "Inscription acceptée.");
+      case "newStudent":
+        return run(async function () { var ns = await createStudent(v); ui.newOpen = false; ui.sid = ns.id; ui.tab = "student"; }, "Élève créée. Clique sur « Renvoyer ses accès » pour lui envoyer ses codes sur WhatsApp.");
+      case "editStudent":
+        return run(async function () {
+          await SB.update("students", st.id, { name: v.name, phone: v.phone || null, group_id: v.groupId || null, start_date: v.startDate });
+          st.name = v.name; st.phone = v.phone; st.groupId = v.groupId || null; st.startDate = v.startDate; ui.editOpen = false;
+        });
+      case "newGroup":
+        return run(async function () { var row = await SB.insert("groups", { name: v.name, start_date: v.startDate }); var ng = mapGroup(row); data.groups.push(ng); ui.newOpen = false; ui.gid = ng.id; ui.tab = "group"; });
+      case "editGroup": return run(async function () { await SB.update("groups", g.id, { name: v.name, start_date: v.startDate }); g.name = v.name; g.startDate = v.startDate; ui.editOpen = false; });
+      case "addMember": var am = stu(v.sid); return run(async function () { await SB.update("students", am.id, { group_id: g.id }); am.groupId = g.id; });
+      case "addSlot": return run(async function () { o.schedule.push({ id: DAQ.uid(), day: +v.day, time: v.time, duration: +v.duration }); o.schedule.sort(function (a, b) { return a.day - b.day || a.time.localeCompare(b.time); }); await persistCal(o); });
+      case "addExtra": return run(async function () { o.exceptions.push({ type: "extra", date: v.date, time: v.time, duration: 60 }); ui.extraOpen = false; await persistCal(o); });
+      case "moveOcc": return run(async function () { var k = splitKey(f.getAttribute("data-k")); applyChange(o, { type: "move", date: k.date, time: k.time, newDate: v.date, newTime: v.time }); ui.moveKey = null; await persistCal(o); });
+      case "changePw":
+        if (v.pw !== v.pw2) { alert("Les deux mots de passe ne sont pas identiques."); return; }
+        return run(async function () { await SB.changePassword(v.pw); }, "Mot de passe changé. Utilise-le à ta prochaine connexion.");
+      case "saveZoom":
+        return run(async function () { await SB.update(o.code ? "students" : "groups", o.id, { zoom_link: v.zoom || null }); o.zoom = v.zoom; }, "Lien Zoom enregistré.");
+      case "saveSettings":
+        var ns2 = { individual_limit: Math.max(0, +v.individual_limit || 0), group_count: Math.max(0, +v.group_count || 0), group_size: Math.max(1, +v.group_size || 1) };
+        return run(async function () { await SB.update("settings", 1, ns2); Object.assign(data.settings, ns2); }, "Réglages enregistrés.");
+      case "addMaterial":
+        var file = f.querySelector("input[type=file]").files[0];
+        return run(async function () {
+          var safe = file.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]+/g, "-").slice(-80);
+          var path = DAQ.uid() + "-" + safe, url = await SB.upload(path, file);
+          var tg = v.for === "all" ? {} : v.for.charAt(0) === "g" ? { group_id: v.for.slice(2) } : { student_id: v.for.slice(2) };
+          var row = await SB.insert("materials", Object.assign({ title: v.title, url: url, path: path }, tg));
+          data.materials.unshift(row);
+        }, "Document publié : les élèves concernées peuvent le télécharger dans leur espace.");
+      case "addReport":
+        return run(async function () {
+          var row = await SB.insert("reports", { student_id: o.code ? o.id : null, group_id: o.code ? null : o.id, date: v.date, content: v.content, suggestions: v.suggestions || null });
+          o.reports.push(mapReport(row));
+        }, "Rapport publié : il est visible tout de suite dans son espace.");
     }
-    render();
   });
 
-  render();
+  // Nouvelles inscriptions ou demandes : on recharge quand on revient sur l'onglet
+  window.addEventListener("focus", function () { if (SB.hasSession() && !ui.busy && data.loaded && Date.now() - Date.parse(data.loaded) > 30000) run(loadAll); });
+
+  if (SB.hasSession()) { app.innerHTML = '<div class="center"><p class="muted">Chargement…</p></div>'; run(loadAll); } else renderLock();
 })();
 </script>
 </body>

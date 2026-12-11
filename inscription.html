@@ -185,13 +185,58 @@ input,select{font-family:inherit}
   var EMAILJS_PUBLIC_KEY = "TA_PUBLIC_KEY";
   var EMAILJS_SERVICE_ID = "TON_SERVICE_ID";
   var EMAILJS_TEMPLATE_ID = "TON_TEMPLATE_ID";
+  // Base de données Dār al-Qulūb
+  var SB_URL = "https://vfablzyumsnnuaqtqopp.supabase.co";
+  var SB_KEY = "sb_publishable_U5CNZgO8lmhyskKP7lK5dQ_EQr6evYQ";
 
-  emailjs.init({ publicKey: EMAILJS_PUBLIC_KEY });
+  try { if (EMAILJS_PUBLIC_KEY.indexOf("TA_") !== 0) emailjs.init({ publicKey: EMAILJS_PUBLIC_KEY }); } catch (e) {}
 
   var form = document.getElementById("inscription-form");
   var message = document.getElementById("form-message");
   var button = document.getElementById("form-button");
   var objectifWrap = document.getElementById("objectif-wrap");
+
+  // Places : on retire les formules complètes ; si tout est complet, on propose la liste d'attente
+  (function () {
+    var hh = { apikey: SB_KEY, "Content-Type": "application/json" };
+    if (SB_KEY.indexOf("eyJ") === 0) hh.Authorization = "Bearer " + SB_KEY;
+    fetch(SB_URL + "/rest/v1/rpc/registration_status", { method: "POST", headers: hh, body: "{}" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (st) {
+        if (!st) return;
+        var sel = document.getElementById("gp");
+        if (st.individual && st.group) return;
+        if (!st.individual && !st.group) {
+          form.hidden = true;
+          var box = document.createElement("div");
+          box.className = "daq-closed";
+          box.innerHTML = '<div style="background:#FFFFFF;border:1px solid #EFE3D2;border-radius:8px;padding:40px;display:flex;flex-direction:column;gap:18px;text-align:center">' +
+            '<p style="margin:0;font-family:Cormorant Garamond,Georgia,serif;font-size:30px;color:#690404">Les inscriptions sont fermées pour le moment</p>' +
+            '<p style="margin:0;font-size:17px;line-height:1.7;color:#4A3B3D">Laisse ton prénom et ton numéro WhatsApp : nous te contacterons dès qu’une place se libère, in shāʾ Allāh.</p>' +
+            '<form id="waitlist-form" style="display:flex;flex-direction:column;gap:12px;text-align:left">' +
+            '<label for="wl-n" style="font-size:15px;font-weight:500">Prénom</label><input id="wl-n" required style="padding:14px 16px;border:1px solid #DCCAB2;border-radius:6px;font-size:16px">' +
+            '<label for="wl-w" style="font-size:15px;font-weight:500">Numéro WhatsApp</label><input id="wl-w" type="tel" required placeholder="+223 70 00 00 00" style="padding:14px 16px;border:1px solid #DCCAB2;border-radius:6px;font-size:16px">' +
+            '<button type="submit" style="margin-top:6px;background:#690404;color:#FFFFFF;border:none;padding:16px;border-radius:999px;font-family:inherit;font-size:16px;cursor:pointer">M’inscrire sur la liste d’attente</button>' +
+            '<p id="wl-msg" role="status" style="margin:0;color:#690404;text-align:center"></p></form></div>';
+          form.parentNode.insertBefore(box, form);
+          document.getElementById("waitlist-form").addEventListener("submit", function (e) {
+            e.preventDefault();
+            var b = this.querySelector("button"), msg = document.getElementById("wl-msg");
+            b.disabled = true;
+            fetch(SB_URL + "/rest/v1/rpc/submit_waitlist", { method: "POST", headers: hh, body: JSON.stringify({ p_data: { prenom: document.getElementById("wl-n").value.trim(), whatsapp: document.getElementById("wl-w").value.trim() } }) })
+              .then(function (r) { if (!r.ok) throw 0; msg.textContent = "Merci ! Tu es sur notre liste d’attente. Nous te contacterons dès qu’une place se libère."; this && this.reset && this.reset(); })
+              .catch(function () { b.disabled = false; msg.textContent = "Une erreur est survenue. Écris-nous sur WhatsApp au +1 (404) 563-0068."; });
+          });
+          return;
+        }
+        // Une seule formule ouverte : on ne propose que celle-là
+        Array.prototype.slice.call(sel.options).forEach(function (o) {
+          var v = o.value || o.textContent;
+          if ((!st.individual && /individuel|deux/i.test(v)) || (!st.group && /groupe|deux/i.test(v))) o.remove();
+        });
+      })
+      .catch(function () {});
+  })();
 
   // Affiche « Que recherches-tu ? » seulement si elle a déjà commencé ou sait lire
   form.querySelectorAll('input[name="niveau"]').forEach(function (radio) {
@@ -223,25 +268,35 @@ input,select{font-family:inherit}
       lieu: data.get("lieu") || "—",
       motivation: data.get("motivation") || "—"
     };
-    // Code d'inscription : se colle dans le portail admin pour accepter l'élève en un clic
-    var fiche = Object.assign({ t: "daq-ins", id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), recu: new Date().toISOString() }, params);
-    var bytes = new TextEncoder().encode(JSON.stringify(fiche)), bin = "";
-    bytes.forEach(function (b) { bin += String.fromCharCode(b); });
-    params.code_inscription = "DAQINS-" + btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     button.disabled = true;
     button.textContent = "Envoi en cours…";
     message.textContent = "";
-    emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, params).then(function () {
+    function done() {
       form.reset();
       objectifWrap.hidden = true;
       message.textContent = "Merci ! Ta demande a bien été envoyée. Nous te recontacterons très vite, in shāʾ Allāh.";
       button.disabled = false;
       button.textContent = "Envoyer ma demande";
-    }, function () {
-      message.textContent = "Une erreur est survenue. Réessaie, ou contacte-nous directement sur WhatsApp au +1 (404) 563-0068.";
+    }
+    function fail() {
+      message.textContent = "Une erreur est survenue. Réessaie, ou écris-nous directement sur WhatsApp au +1 (404) 563-0068.";
       button.disabled = false;
       button.textContent = "Envoyer ma demande";
-    });
+    }
+    // 1. Enregistrement dans la base de données (elle apparaît dans l'Espace admin)
+    var h = { apikey: SB_KEY, "Content-Type": "application/json" };
+    if (SB_KEY.indexOf("eyJ") === 0) h.Authorization = "Bearer " + SB_KEY;
+    fetch(SB_URL + "/rest/v1/rpc/submit_application", { method: "POST", headers: h, body: JSON.stringify({ p_data: params }) })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (res) {
+        done();
+        if (res && res.status === "waitlist") message.textContent = "Merci ! Les inscriptions sont fermées pour le moment pour cette formule. Tu es sur notre liste d’attente : nous te contacterons dès qu’une place se libère, in shāʾ Allāh.";
+      })
+      .catch(fail);
+    // 2. Bonus : e-mail de notification, seulement si EmailJS est configuré
+    if (window.emailjs && EMAILJS_PUBLIC_KEY.indexOf("TA_") !== 0) {
+      try { emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, params).catch(function () {}); } catch (e) {}
+    }
   });
 </script>
 </body>
