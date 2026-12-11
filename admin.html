@@ -366,7 +366,7 @@ var SB = (function () {
   function accessMessage(st, pin) {
     return "Assalamu alaykum " + firstName(st.name) + ",\n\nBienvenue à Dār al-Qulūb ! Voici ton espace élève (calendrier, rapports et suggestions) :\n" + portalUrl() +
       "\n\nTon code personnel : " + st.code + "\nTon code d’activation : " + pin +
-      "\n\nÀ ta première connexion, clique sur « Première connexion », entre ces deux codes puis choisis ton mot de passe. Ensuite, tu te connecteras avec ton code " + st.code + " et ton mot de passe, in shāʾ Allāh.";
+      "\n\nÀ ta première connexion, clique sur « Première connexion », entre ces deux codes puis choisis ton mot de passe. Ensuite, tu te connecteras avec ton code " + st.code + " et ton mot de passe, in shaa الله.";
   }
 
   /* ---------- Chargement depuis la base ---------- */
@@ -429,6 +429,32 @@ var SB = (function () {
     ui.notice = "";
   }
 
+  /* ---------- Heures : chez l'élève (Eastern · Mali) ---------- */
+  var ET = "America/New_York", ML = "Africa/Bamako";
+  function hm(dt, tz) { try { return dt.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: tz }); } catch (e) { return DAQ.localTime(dt); } }
+  function city(tz) { return tz.split("/").pop().replace(/_/g, " "); }
+  function appOf(st) { return st.applicationId ? data.applications.filter(function (a) { return a.id === st.applicationId; })[0] : null; }
+  function tzOf(st) { var a = appOf(st); return a && a.tz ? a.tz : null; }
+  function tzsOf(o) { return o.code ? [tzOf(o)] : members(o).map(tzOf); }
+  function times3(dt, tzs) {
+    var stud = (tzs || []).filter(function (z, i, a) { return z && z !== ET && z !== ML && a.indexOf(z) === i; });
+    var main, rest;
+    if (stud.length) { main = stud.map(function (z) { return hm(dt, z) + " à " + city(z); }).join(" / "); rest = [hm(dt, ET) + " Eastern", hm(dt, ML) + " Mali"]; }
+    else if ((tzs || []).indexOf(ET) >= 0) { main = hm(dt, ET) + " Eastern"; rest = [hm(dt, ML) + " Mali"]; }
+    else { main = hm(dt, ML) + " Mali"; rest = [hm(dt, ET) + " Eastern"]; }
+    return main + " (" + rest.join(" · ") + ")";
+  }
+  function dayEt(dt) { return dt.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: ET }); }
+  function zonedToUtc(dateStr, timeStr, tz) { // heure « murale » dans un fuseau → instant
+    var p = dateStr.split("-"), q = timeStr.split(":"), guess = Date.UTC(+p[0], +p[1] - 1, +p[2], +q[0], +q[1]);
+    function off(ms) {
+      var g = {}; new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(ms)).forEach(function (x) { g[x.type] = x.value; });
+      return Date.UTC(+g.year, +g.month - 1, +g.day, +g.hour % 24, +g.minute) - ms;
+    }
+    try { return new Date(guess - off(guess - off(guess))); } catch (e) { return new Date(guess); }
+  }
+  function nextDateFor(day) { var d = new Date(); d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); while ((d.getUTCDay() || 7) !== +day) d = new Date(d.getTime() + 86400000); return DAQ.ymd(d); }
+
   /* ---------- Blocs communs ---------- */
   function nextLabel(o) {
     var n = DAQ.upcoming(o, 20).filter(function (x) { return x.status !== "cancelled" && x.status !== "moved"; })[0];
@@ -436,32 +462,29 @@ var SB = (function () {
     var dt = DAQ.instant(n.date, n.time);
     return "Prochain cours : " + DAQ.localDateLong(dt) + " à " + DAQ.localTime(dt);
   }
-  function slotText(s) {
-    var t = s.time.replace(":", "h") + " (Bamako)";
-    if (!DAQ.sameTz()) t += " · " + DAQ.localTime(DAQ.instant("2026-01-05", s.time)) + " chez toi";
-    return J[s.day - 1] + " · " + t + " · " + (s.duration || 60) + " min";
+  function slotText(s, tzs) {
+    return J[s.day - 1] + " (jour au Mali) · " + times3(DAQ.instant(nextDateFor(s.day), s.time), tzs) + " · " + (s.duration || 60) + " min";
   }
-  function occText(o) {
-    var dt = DAQ.instant(o.date, o.time), t = DAQ.localDateLong(dt) + " · " + DAQ.localTime(dt);
-    if (!DAQ.sameTz()) t += " chez toi (" + o.time.replace(":", "h") + " Bamako)";
-    return cap(t);
+  function occText(o, tzs) {
+    var dt = DAQ.instant(o.date, o.time);
+    return cap(dayEt(dt)) + " · " + times3(dt, tzs);
   }
   function zoomBlock(o) {
     return '<form class="card stack" data-form="saveZoom" data-o="' + ownerRef(o) + '" style="margin-bottom:24px"><h2 style="font-size:30px">Lien Zoom du cours</h2>' +
       '<div class="row" style="align-items:flex-end"><div style="flex:3 1 320px"><label for="zm">Lien de la réunion Zoom</label><input id="zm" name="zoom" type="url" placeholder="https://zoom.us/j/…" value="' + esc(o.zoom) + '"></div><div style="flex:0 0 auto"><button class="btn" type="submit">Enregistrer</button></div></div>' +
-      '<p class="muted" style="margin:0">' + (o.code ? "Elle verra un bouton « Rejoindre le cours » dans son espace." : "Toutes les élèves du groupe verront un bouton « Rejoindre le cours » dans leur espace.") + "</p></form>";
+      "</form>";
   }
   function scheduleBlock(o) {
     var ref = ownerRef(o);
     var h = '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Horaires réguliers</h2>';
     h += o.schedule.length ? '<div class="list">' + o.schedule.map(function (s) {
-      return '<div class="item"><span>' + esc(slotText(s)) + '</span><button class="btn danger small" data-act="delSlot" data-o="' + ref + '" data-id="' + s.id + '">Retirer</button></div>';
-    }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucun horaire. Ajoute les jours et heures convenus.</p>';
+      return '<div class="item"><span>' + esc(slotText(s, tzsOf(o))) + '</span><button class="btn danger small" data-act="delSlot" data-o="' + ref + '" data-id="' + s.id + '">Retirer</button></div>';
+    }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucun horaire.</p>';
     h += '<form class="row" data-form="addSlot" data-o="' + ref + '" style="align-items:flex-end"><div><label for="sl-day">Jour</label><select id="sl-day" name="day">' + J.map(function (j, i) { return '<option value="' + (i + 1) + '">' + j + "</option>"; }).join("") + "</select></div>" +
       '<div><label for="sl-time">Heure de Bamako (GMT)</label><input id="sl-time" name="time" type="time" required value="18:00"></div>' +
       '<div><label for="sl-dur">Durée</label><select id="sl-dur" name="duration"><option value="30">30 min</option><option value="45">45 min</option><option value="60" selected>1 h</option><option value="90">1 h 30</option><option value="120">2 h</option></select></div>' +
       '<div style="flex:0 0 auto"><button class="btn" type="submit">Ajouter</button></div></form>' +
-      (DAQ.sameTz() ? "" : '<p class="muted" style="margin:0">Les heures s’entrent en heure de Bamako. Le portail affiche aussi l’heure chez toi, et chaque élève voit l’heure de son téléphone.</p>') + "</div>";
+      '</div>';
     return h;
   }
   function sessionsBlock(o) {
@@ -469,7 +492,7 @@ var SB = (function () {
     var h = '<div class="card stack" style="margin-bottom:24px"><div class="row" style="align-items:center"><h2 style="font-size:30px;flex:1 1 auto">Prochaines séances</h2><div style="flex:0 0 auto"><button class="btn ghost small" data-act="extraOpen">+ Séance ponctuelle</button></div></div>';
     if (ui.extraOpen) h += '<form class="row soft" data-form="addExtra" data-o="' + ref + '" style="align-items:flex-end;padding:16px;border-radius:8px"><div><label for="ex-date">Date</label><input id="ex-date" name="date" type="date" required></div><div><label for="ex-time">Heure de Bamako</label><input id="ex-time" name="time" type="time" required value="18:00"></div><div style="flex:0 0 auto"><button class="btn" type="submit">Ajouter</button></div></form>';
     h += up.length ? '<div class="list">' + up.map(function (x) {
-      var key = x.date + "T" + x.time, txt = esc(occText(x)), right;
+      var key = x.date + "T" + x.time, txt = esc(occText(x, tzsOf(o))), right;
       if (x.status === "cancelled" || x.status === "moved") {
         txt = '<span class="strike">' + txt + '</span> <span class="badge grey">' + (x.status === "cancelled" ? "Annulée" : "Déplacée") + "</span>";
         right = '<button class="btn ghost small" data-act="restore" data-o="' + ref + '" data-k="' + key + '">Rétablir</button>';
@@ -503,23 +526,32 @@ var SB = (function () {
 
   /* ---------- Inscriptions ---------- */
   function appRow(label, val) { return val && val !== "—" ? '<div><span class="muted">' + label + " :</span> " + esc(val) + "</div>" : ""; }
+  function appTime(a) {
+    if (!/^\d{2}:\d{2}$/.test(a.heure || "")) return a.heure;
+    var dt = zonedToUtc(DAQ.localYmd(new Date()), a.heure, a.tz || ML);
+    return times3(dt, [a.tz || ML]);
+  }
+  function appBamako(a) { // son heure souhaitée, convertie en heure de Bamako pour le calendrier
+    if (!/^\d{2}:\d{2}$/.test(a.heure || "")) return "";
+    return hm(zonedToUtc(DAQ.localYmd(new Date()), a.heure, a.tz || ML), ML);
+  }
   function viewApps() {
     var h = '<h1 style="font-size:44px;margin-bottom:24px">Inscriptions</h1>';
     var list = data.applications.slice().sort(function (a, b) { return (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) || (b.recu || "").localeCompare(a.recu || ""); });
-    if (!list.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucune inscription pour l’instant.</p><p class="muted">Les inscriptions envoyées depuis le site apparaissent ici automatiquement.</p></div>';
+    if (!list.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucune inscription pour l’instant.</p></div>';
     return h + list.map(function (a) {
       var badge = a.status === "pending" ? '<span class="badge red">À traiter</span>' : a.status === "accepted" ? '<span class="badge green">Acceptée</span>' : '<span class="badge grey">Refusée</span>';
       var c = '<div class="card stack" style="margin-bottom:18px"><div class="row" style="align-items:center"><div style="flex:1 1 auto"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:30px">' + esc(a.prenom) + "</span> " + badge + '</div><div class="muted" style="flex:0 0 auto">Reçue le ' + esc(new Date(a.recu).toLocaleDateString("fr-FR")) + "</div></div>" +
-        '<div class="row" style="gap:6px 28px;line-height:1.7"><div>' + appRow("Âge", a.age) + appRow("WhatsApp", a.whatsapp) + appRow("E-mail", a.email) + appRow("Niveau", a.niveau) + appRow("Recherche", a.objectif) + "</div>" +
-        "<div>" + appRow("Jours", a.jours) + appRow("Heure souhaitée", a.heure) + appRow("Début souhaité", a.date_debut) + appRow("Préférence", a.preference) + appRow("Format", a.format) + appRow("Lieu", a.lieu) + "</div></div>" +
+        '<div class="row" style="gap:6px 28px;line-height:1.7"><div>' + appRow("Âge", a.age) + appRow("Pays", a.pays) + appRow("WhatsApp", a.whatsapp) + appRow("E-mail", a.email) + appRow("Niveau", a.niveau) + appRow("Recherche", a.objectif) + "</div>" +
+        "<div>" + appRow("Jours", a.jours) + appRow("Heure souhaitée", appTime(a)) + appRow("Début souhaité", a.date_debut) + appRow("Préférence", a.preference) + appRow("Format", a.format) + appRow("Lieu", a.lieu) + "</div></div>" +
         (a.motivation && a.motivation !== "—" ? '<div class="sugg"><b>Pourquoi elle fait cette démarche</b>' + DAQ.nl2br(a.motivation) + "</div>" : "");
       if (a.status === "pending") {
         if (ui.acceptId === a.id) {
           var day = Math.max(1, J.indexOf(String(a.jours || "").split(",")[0].trim()) + 1);
           c += '<form class="stack soft" data-form="acceptApp" data-id="' + a.id + '" style="padding:18px;border-radius:8px"><h3 style="font-size:24px">Accepter ' + esc(a.prenom) + "</h3>" +
             '<div class="row"><div><label for="ac-g">Format</label><select id="ac-g" name="groupId">' + groupOptions("") + '</select></div><div><label for="ac-start">Début des cours</label><input id="ac-start" name="startDate" type="date" required value="' + esc(/^\d{4}-\d{2}-\d{2}$/.test(a.date_debut || "") ? a.date_debut : DAQ.localYmd(new Date())) + '"></div></div>' +
-            '<div class="row"><div><label for="ac-day">Premier horaire convenu (facultatif)</label><select id="ac-day" name="day"><option value="">Plus tard</option>' + J.map(function (j, i) { return '<option value="' + (i + 1) + '"' + (i + 1 === day && /^\d{2}:\d{2}$/.test(a.heure || "") ? " selected" : "") + ">" + j + "</option>"; }).join("") + '</select></div><div><label for="ac-time">Heure de Bamako</label><input id="ac-time" name="time" type="time" value="' + esc(/^\d{2}:\d{2}$/.test(a.heure || "") ? a.heure : "") + '"></div></div>' +
-            '<p class="muted" style="margin:0">Son code DAQ et son code d’activation sont créés, puis WhatsApp s’ouvre sur son numéro (' + esc(a.whatsapp) + ") avec son lien et ses codes. Tu n’as plus qu’à appuyer sur Envoyer.</p>" +
+            '<div class="row"><div><label for="ac-day">Premier horaire convenu (facultatif)</label><select id="ac-day" name="day"><option value="">Plus tard</option>' + J.map(function (j, i) { return '<option value="' + (i + 1) + '"' + (i + 1 === day && appBamako(a) ? " selected" : "") + ">" + j + "</option>"; }).join("") + '</select></div><div><label for="ac-time">Heure de Bamako</label><input id="ac-time" name="time" type="time" value="' + esc(appBamako(a)) + '"></div></div>' +
+            "" +
             '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn wa" type="submit">Accepter et envoyer sur WhatsApp</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="acceptClose">Annuler</button></div></div></form>';
         } else c += '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-act="acceptOpen" data-id="' + a.id + '">Accepter</button><button class="btn danger" data-act="refuseApp" data-id="' + a.id + '">Refuser</button></div>';
       } else if (a.status === "accepted" && a.studentId && stu(a.studentId)) c += '<div><button class="btn ghost small" data-act="openS" data-id="' + a.studentId + '">Voir sa fiche (' + esc(stu(a.studentId).code) + ")</button></div>";
@@ -540,7 +572,7 @@ var SB = (function () {
     var h = '<div class="row" style="align-items:center;margin-bottom:24px"><h1 style="font-size:44px;flex:1 1 auto">Mes élèves</h1><div style="flex:0 0 auto"><button class="btn" data-act="newOpen">+ Nouvelle élève</button></div></div>';
     if (ui.newOpen) h += '<form class="card soft stack" data-form="newStudent" style="margin-bottom:28px"><h2 style="font-size:28px">Nouvelle élève</h2>' + studentForm(null) +
       '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn" type="submit">Créer et générer ses codes</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="newClose">Annuler</button></div></div></form>';
-    if (!data.students.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucune élève pour l’instant.</p><p class="muted">Accepte une inscription ou clique sur « Nouvelle élève ».</p></div>';
+    if (!data.students.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucune élève pour l’instant.</p></div>';
     function card(s) {
       var p = s.requests.filter(function (r) { return r.status === "pending"; }).length, g = s.groupId && grp(s.groupId);
       return '<div class="item"><div><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:26px">' + esc(s.name) + '</span><span class="badge code">' + esc(s.code) + "</span>" +
@@ -555,8 +587,8 @@ var SB = (function () {
     var reqs = st.requests.slice().sort(function (a, b) { return (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) || (b.received || "").localeCompare(a.received || ""); });
     var h = '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Demandes d’annulation ou de déplacement</h2>';
     h += reqs.length ? '<div class="list">' + reqs.map(function (r) {
-      var dt = DAQ.instant(r.date, r.time), what = (r.type === "cancel" ? "Annuler la séance du " : "Déplacer la séance du ") + DAQ.localDateLong(dt) + " à " + DAQ.localTime(dt);
-      if (r.type === "move" && r.newDate) { var nd = DAQ.instant(r.newDate, r.newTime); what += " vers le " + DAQ.localDateLong(nd) + " à " + DAQ.localTime(nd); }
+      var tz = [tzOf(st)], dt = DAQ.instant(r.date, r.time), what = (r.type === "cancel" ? "Annuler la séance du " : "Déplacer la séance du ") + dayEt(dt) + " · " + times3(dt, tz);
+      if (r.type === "move" && r.newDate) { var nd = DAQ.instant(r.newDate, r.newTime); what += " → " + dayEt(nd) + " · " + times3(nd, tz); }
       var b = r.status === "pending" ? '<span class="badge red">En attente</span>' : r.status === "approved" ? '<span class="badge green">Approuvée</span>' : '<span class="badge grey">Refusée</span>';
       return '<div class="item"><div><div>' + b + " " + esc(what) + "</div>" + (r.reason ? '<div class="muted" style="margin-top:4px">« ' + esc(r.reason) + " »</div>" : "") + "</div>" +
         (r.status === "pending" ? '<span style="display:flex;gap:8px"><button class="btn small" data-act="approve" data-id="' + r.id + '">Approuver</button><button class="btn danger small" data-act="refuse" data-id="' + r.id + '">Refuser</button></span>' : "") + "</div>";
@@ -575,14 +607,14 @@ var SB = (function () {
       '<button class="btn ghost" data-act="resetAccess">' + (pin ? "Renvoyer ses accès" : "Nouveaux accès (code d’activation)") + "</button>" +
       (g ? '<button class="btn ghost" data-act="openG" data-id="' + g.id + '">Voir le groupe</button>' : "") +
       '<button class="btn ghost" data-act="editOpen">Modifier</button><button class="btn ghost" data-act="grad">' + (st.graduated ? "Réactiver" : "Marquer diplômée") + "</button></div></div>";
-    if (pin) h += '<p class="notice" style="margin:18px 0 0">Code d’activation de ' + esc(firstName(st.name)) + ' : <b class="code">' + esc(pin) + "</b>. Il n’est affiché qu’une fois : il est dans le message WhatsApp. Elle s’en sert à sa première connexion pour choisir son mot de passe.</p>";
+    if (pin) h += '<p class="notice" style="margin:18px 0 0">Code d’activation de ' + esc(firstName(st.name)) + ' : <b class="code">' + esc(pin) + "</b>" + (st.phone ? ' <a class="btn small" style="margin-left:10px" target="_blank" rel="noopener" href="' + esc("https://wa.me/" + waNum(st.phone) + "?text=" + encodeURIComponent(accessMessage(st, pin))) + '">Envoyer sur WhatsApp</a>' : "") + "</p>";
     h += "</div>";
     if (ui.editOpen) h += '<form class="card stack" data-form="editStudent" style="margin-bottom:24px"><h2 style="font-size:28px">Modifier</h2>' + studentForm(st) +
       '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn" type="submit">Enregistrer</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="editClose">Annuler</button></div><div style="flex:0 0 auto;margin-left:auto"><button class="btn danger" type="button" data-act="delStudent">Supprimer l’élève</button></div></div></form>';
-    if (g) h += '<div class="card soft" style="margin-bottom:24px"><p style="margin:0">Son calendrier est celui du <b>' + esc(gLabel(g.name)) + '</b>. Les horaires et séances se gèrent dans la page du groupe.</p><p class="muted" style="margin:8px 0 0">' + esc(nextLabel(g)) + '</p><div style="margin-top:12px"><button class="btn ghost small" data-act="openG" data-id="' + g.id + '">Gérer le calendrier du groupe</button></div></div>';
+    if (g) h += '<div class="card soft" style="margin-bottom:24px"><p style="margin:0">Calendrier du <b>' + esc(gLabel(g.name)) + '</b></p><p class="muted" style="margin:8px 0 0">' + esc(nextLabel(g)) + '</p><div style="margin-top:12px"><button class="btn ghost small" data-act="openG" data-id="' + g.id + '">Gérer le calendrier du groupe</button></div></div>';
     else h += zoomBlock(st) + scheduleBlock(st) + sessionsBlock(st);
     h += requestsBlock(st);
-    h += reportsBlock(st, "Rapports personnels", g ? "Visibles uniquement par " + esc(firstName(st.name)) + ". Les rapports pour tout le groupe se publient dans la page du groupe." : "");
+    h += reportsBlock(st, "Rapports personnels", "");
     return h;
   }
 
@@ -591,7 +623,7 @@ var SB = (function () {
     var h = '<div class="row" style="align-items:center;margin-bottom:24px"><h1 style="font-size:44px;flex:1 1 auto">Mes groupes</h1><div style="flex:0 0 auto"><button class="btn" data-act="newOpen">+ Nouveau groupe</button></div></div>';
     if (ui.newOpen) h += '<form class="card soft stack" data-form="newGroup" style="margin-bottom:28px"><h2 style="font-size:28px">Nouveau groupe</h2><div class="row"><div><label for="g-name">Nom du groupe</label><input id="g-name" name="name" required placeholder="ex. Groupe du samedi"></div><div><label for="g-start">Début des cours</label><input id="g-start" name="startDate" type="date" required value="' + DAQ.localYmd(new Date()) + '"></div></div>' +
       '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn" type="submit">Créer le groupe</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="newClose">Annuler</button></div></div></form>';
-    if (!data.groups.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucun groupe pour l’instant.</p><p class="muted">Un groupe partage un même calendrier et des rapports communs. Chaque élève garde son propre code.</p></div>';
+    if (!data.groups.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucun groupe pour l’instant.</p></div>';
     return h + '<div class="card"><div class="list">' + data.groups.map(function (g) {
       var m = members(g);
       return '<div class="item"><div><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:26px">' + esc(g.name) + '</span><span class="badge grey">' + m.length + " élève" + (m.length > 1 ? "s" : "") + "</span>" +
@@ -614,8 +646,8 @@ var SB = (function () {
         '<button class="btn ghost small" data-act="openS" data-id="' + s.id + '">Fiche</button><button class="btn danger small" data-act="removeMember" data-id="' + s.id + '">Retirer</button></span></div>';
     }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucune élève dans ce groupe.</p>';
     if (others.length) h += '<form class="row" data-form="addMember" style="align-items:flex-end"><div><label for="am-s">Ajouter une élève existante</label><select id="am-s" name="sid">' + others.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + " (" + esc(s.code) + ")</option>"; }).join("") + '</select></div><div style="flex:0 0 auto"><button class="btn ghost" type="submit">Ajouter</button></div></form>';
-    h += '<p class="muted" style="margin:0">Les changements de calendrier et les rapports apparaissent tout de suite dans l’espace de chaque élève. « Prévenir » ouvre WhatsApp pour lui dire de regarder.</p></div>';
-    h += zoomBlock(g) + scheduleBlock(g) + sessionsBlock(g) + reportsBlock(g, "Rapports du groupe", "Visibles par toutes les élèves du groupe.");
+    h += '</div>';
+    h += zoomBlock(g) + scheduleBlock(g) + sessionsBlock(g) + reportsBlock(g, "Rapports du groupe", "");
     return h;
   }
 
@@ -625,14 +657,14 @@ var SB = (function () {
     function add(o, label, title, extra) {
       DAQ.occurrences(o, from, to).forEach(function (x) {
         var dt = DAQ.instant(x.date, x.time);
-        items.push({ dt: dt, label: DAQ.localTime(dt) + " " + label, title: title + " · " + x.time.replace(":", "h") + " Bamako", cls: (x.status === "ok" ? (dt < new Date() ? "done" : "") : x.status) + (extra && x.status === "ok" ? " " + extra : "") });
+        items.push({ dt: dt, label: DAQ.localTime(dt) + " " + label, title: title + " · " + times3(dt, tzsOf(o)), cls: (x.status === "ok" ? (dt < new Date() ? "done" : "") : x.status) + (extra && x.status === "ok" ? " " + extra : "") });
       });
     }
     data.students.filter(function (s) { return !s.graduated && !(s.groupId && grp(s.groupId)); }).forEach(function (s) { add(s, firstName(s.name), s.name + " (" + s.code + ")"); });
     data.groups.filter(function (g) { return members(g).length; }).forEach(function (g) { add(g, g.name, gLabel(g.name), "group"); });
     return '<div class="cal-bar"><button class="btn ghost small" data-act="calPrev" aria-label="Mois précédent">←</button><h3>' + DAQ.monthTitle(y, m) + '</h3><button class="btn ghost small" data-act="calNext" aria-label="Mois suivant">→</button></div>' +
       DAQ.monthGrid(y, m, items) +
-      '<div class="legend"><span><i style="background:#690404"></i>Cours</span><span><i style="background:#D4A648"></i>Déplacé / ponctuel</span><span><i style="background:#DDD"></i>Annulé</span><span><i style="background:#fff;border:1px solid #690404"></i>Groupe</span>' + (DAQ.sameTz() ? "" : "<span>Heures affichées chez toi</span>") + "</div>";
+      '<div class="legend"><span><i style="background:#690404"></i>Cours</span><span><i style="background:#D4A648"></i>Déplacé / ponctuel</span><span><i style="background:#DDD"></i>Annulé</span><span><i style="background:#fff;border:1px solid #690404"></i>Groupe</span>' + "" + "</div>";
   }
 
   /* ---------- Supports de cours ---------- */
@@ -656,7 +688,7 @@ var SB = (function () {
     var s = data.settings, ind = data.students.filter(function (x) { return !x.groupId && !x.graduated; }).length, grpN = data.students.filter(function (x) { return x.groupId && !x.graduated; }).length;
     var h = '<h1 style="font-size:44px;margin-bottom:24px">Réglages</h1>' +
       '<form class="card stack" data-form="saveSettings" style="margin-bottom:24px"><h2 style="font-size:30px">Places disponibles</h2>' +
-      '<p class="muted" style="margin:0">Quand une formule est complète, le site affiche simplement « Les inscriptions sont fermées pour le moment » et propose la liste d’attente. Personne ne voit les chiffres.</p>' +
+
       '<div class="row"><div><label for="st-ind">Places en individuel</label><input id="st-ind" name="individual_limit" type="number" min="0" max="200" value="' + s.individual_limit + '"></div>' +
       '<div><label for="st-gc">Nombre de groupes</label><input id="st-gc" name="group_count" type="number" min="0" max="50" value="' + s.group_count + '"></div>' +
       '<div><label for="st-gs">Élèves par groupe</label><input id="st-gs" name="group_size" type="number" min="1" max="50" value="' + s.group_size + '"></div></div>' +
@@ -676,10 +708,7 @@ var SB = (function () {
       '<div class="row"><div><label for="pw1">Nouveau mot de passe</label><input id="pw1" name="pw" type="password" minlength="8" required autocomplete="new-password"></div>' +
       '<div><label for="pw2">Confirme-le</label><input id="pw2" name="pw2" type="password" minlength="8" required autocomplete="new-password"></div></div>' +
       '<div><button class="btn ghost" type="submit">Changer mon mot de passe</button></div></form>';
-    return h + '<div class="stack" style="max-width:680px"><h2 style="font-size:30px">Sauvegarde</h2>' +
-      '<p style="margin:0;line-height:1.7">Tes données sont enregistrées en ligne, dans ta base Supabase : tu les retrouves sur n’importe quel appareil en te connectant. Le plan gratuit ne fait pas de sauvegarde automatique, alors télécharge une copie de temps en temps (par exemple une fois par mois) et garde-la en lieu sûr.</p>' +
-      '<div><button class="btn" data-act="backup">Télécharger une copie de mes données</button></div>' +
-      '<p class="muted">' + data.students.length + " élève(s) · " + data.groups.length + " groupe(s) · " + data.applications.length + " inscription(s)</p></div>";
+    return h;
   }
 
   /* ---------- Exceptions de calendrier ---------- */
@@ -773,7 +802,7 @@ var SB = (function () {
           var row = await SB.insert("applications", { data: wa.data }); await SB.remove("waitlist", wa.id);
           data.waitlist = data.waitlist.filter(function (x) { return x.id !== wa.id; });
           data.applications.unshift(Object.assign({}, row.data, { id: row.id, status: row.status, studentId: null, recu: row.created_at })); ui.tab = "apps";
-        }, "Elle est maintenant dans les inscriptions : tu peux l’accepter.");
+        }, "Ajoutée aux inscriptions.");
       case "delWait":
         if (!confirm("Retirer cette personne de la liste d’attente ?")) return;
         return run(async function () { await SB.remove("waitlist", id); data.waitlist = data.waitlist.filter(function (x) { return x.id !== id; }); });
@@ -817,7 +846,7 @@ var SB = (function () {
           if (ns.phone) waOpen(ns.phone, accessMessage(ns, ui.pins[ns.id]), waWin); else if (waWin) waWin.close();
         }, "Inscription acceptée.");
       case "newStudent":
-        return run(async function () { var ns = await createStudent(v); ui.newOpen = false; ui.sid = ns.id; ui.tab = "student"; }, "Élève créée. Clique sur « Renvoyer ses accès » pour lui envoyer ses codes sur WhatsApp.");
+        return run(async function () { var ns = await createStudent(v); ui.newOpen = false; ui.sid = ns.id; ui.tab = "student"; }, "Élève créée.");
       case "editStudent":
         return run(async function () {
           await SB.update("students", st.id, { name: v.name, phone: v.phone || null, group_id: v.groupId || null, start_date: v.startDate });
@@ -832,7 +861,7 @@ var SB = (function () {
       case "moveOcc": return run(async function () { var k = splitKey(f.getAttribute("data-k")); applyChange(o, { type: "move", date: k.date, time: k.time, newDate: v.date, newTime: v.time }); ui.moveKey = null; await persistCal(o); });
       case "changePw":
         if (v.pw !== v.pw2) { alert("Les deux mots de passe ne sont pas identiques."); return; }
-        return run(async function () { await SB.changePassword(v.pw); }, "Mot de passe changé. Utilise-le à ta prochaine connexion.");
+        return run(async function () { await SB.changePassword(v.pw); }, "Mot de passe changé.");
       case "saveZoom":
         return run(async function () { await SB.update(o.code ? "students" : "groups", o.id, { zoom_link: v.zoom || null }); o.zoom = v.zoom; }, "Lien Zoom enregistré.");
       case "saveSettings":
@@ -846,12 +875,12 @@ var SB = (function () {
           var tg = v.for === "all" ? {} : v.for.charAt(0) === "g" ? { group_id: v.for.slice(2) } : { student_id: v.for.slice(2) };
           var row = await SB.insert("materials", Object.assign({ title: v.title, url: url, path: path }, tg));
           data.materials.unshift(row);
-        }, "Document publié : les élèves concernées peuvent le télécharger dans leur espace.");
+        }, "Document publié.");
       case "addReport":
         return run(async function () {
           var row = await SB.insert("reports", { student_id: o.code ? o.id : null, group_id: o.code ? null : o.id, date: v.date, content: v.content, suggestions: v.suggestions || null });
           o.reports.push(mapReport(row));
-        }, "Rapport publié : il est visible tout de suite dans son espace.");
+        }, "Rapport publié.");
     }
   });
 

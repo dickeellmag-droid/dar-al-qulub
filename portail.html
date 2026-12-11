@@ -503,7 +503,7 @@ var SB = (function () {
       btn.disabled = true; btn.textContent = "Envoi en cours…";
       try {
         await SB.rpc("student_request", { p_token: token(), p_type: v.type, p_date: p[0], p_time: p[1], p_new_date: nd ? nd.date : null, p_new_time: nd ? nd.time : null, p_reason: v.reason || null });
-        ui.reqOk = "Ta demande a bien été envoyée. Tu verras la réponse ici, in shāʾ Allāh.";
+        ui.reqOk = "Ta demande a bien été envoyée. Tu verras la réponse ici, in shaa الله.";
         await load();
       } catch (e) {
         btn.disabled = false; btn.textContent = "Envoyer ma demande";

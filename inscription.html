@@ -75,11 +75,15 @@ input,select{font-family:inherit}
 <input id="ag" name="age" type="number" required min="12" max="99" placeholder="12 ans et plus" style="padding: 14px 16px; border: 1px solid #DCCAB2; border-radius: 6px; font-size: 16px; max-width: 200px">
 </div>
 
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="py" style="font-size: 15px; font-weight: 500">Où es-tu située ? (pays)</label>
+<select id="py" name="pays" style="padding: 14px 16px; border: 1px solid #DCCAB2; border-radius: 6px; font-size: 16px; background: #FFFFFF"><option value="Mali" data-code="+223">Mali</option><option value="États-Unis" data-code="+1">États-Unis</option><option value="Canada" data-code="+1">Canada</option><option value="France" data-code="+33">France</option><option value="Belgique" data-code="+32">Belgique</option><option value="Suisse" data-code="+41">Suisse</option><option value="Royaume-Uni" data-code="+44">Royaume-Uni</option><option value="Sénégal" data-code="+221">Sénégal</option><option value="Côte d&#39;Ivoire" data-code="+225">Côte d'Ivoire</option><option value="Guinée" data-code="+224">Guinée</option><option value="Burkina Faso" data-code="+226">Burkina Faso</option><option value="Niger" data-code="+227">Niger</option><option value="Mauritanie" data-code="+222">Mauritanie</option><option value="Gambie" data-code="+220">Gambie</option><option value="Cameroun" data-code="+237">Cameroun</option><option value="Maroc" data-code="+212">Maroc</option><option value="Algérie" data-code="+213">Algérie</option><option value="Tunisie" data-code="+216">Tunisie</option><option value="Autre pays" data-code="">Autre pays</option></select>
+</div>
+
 <div style="display: flex; flex-wrap: wrap; gap: 20px">
 <div style="flex: 1 1 240px; display: flex; flex-direction: column; gap: 8px">
 <label for="wa" style="font-size: 15px; font-weight: 500">Numéro de téléphone (WhatsApp)</label>
-<input id="wa" name="whatsapp" type="tel" required placeholder="+223 70 00 00 00" style="padding: 14px 16px; border: 1px solid #DCCAB2; border-radius: 6px; font-size: 16px">
-<span style="font-size: 13px; color: #6B5A5C">Avec l'indicatif du pays (+223 pour le Mali)</span>
+<input id="wa" name="whatsapp" type="tel" required style="padding: 14px 16px; border: 1px solid #DCCAB2; border-radius: 6px; font-size: 16px">
 </div>
 <div style="flex: 1 1 240px; display: flex; flex-direction: column; gap: 8px">
 <label for="em" style="font-size: 15px; font-weight: 500">E-mail <span style="font-weight: 400; color: #6B5A5C">(facultatif)</span></label>
@@ -133,11 +137,11 @@ input,select{font-family:inherit}
 <div style="display: flex; flex-direction: column; gap: 8px">
 <label for="fm" style="font-size: 15px; font-weight: 500">Format souhaité</label>
 <select id="fm" name="format" style="padding: 14px 16px; border: 1px solid #DCCAB2; border-radius: 6px; font-size: 16px; background: #FFFFFF"><option>En ligne</option><option>En présentiel (Bamako)</option></select>
-<p style="margin: 0; font-size: 14px; line-height: 1.6; color: #4A3B3D; font-style: italic">Le présentiel dépend des disponibilités de l'enseignante. S'il n'est pas possible, les cours se font en ligne.</p>
+<p id="fm-note" style="margin: 0; font-size: 14px; line-height: 1.6; color: #4A3B3D; font-style: italic">Le présentiel est proposé uniquement à Bamako et dépend des disponibilités de l'enseignante. S'il n'est pas possible, les cours se font en ligne.</p>
 </div>
 
 <div style="display: flex; flex-direction: column; gap: 8px">
-<label for="li" style="font-size: 15px; font-weight: 500">Où souhaites-tu apprendre ? (ville, quartier)</label>
+<label for="li" style="font-size: 15px; font-weight: 500">Ta ville (et ton quartier si tu es à Bamako)</label>
 <input id="li" name="lieu" type="text" style="padding: 14px 16px; border: 1px solid #DCCAB2; border-radius: 6px; font-size: 16px">
 </div>
 
@@ -198,6 +202,27 @@ input,select{font-family:inherit}
   var button = document.getElementById("form-button");
   var objectifWrap = document.getElementById("objectif-wrap");
 
+  // Pays : indicatif WhatsApp automatique, et présentiel seulement depuis le Mali
+  var pays = document.getElementById("py"), tel = document.getElementById("wa"), fmt = document.getElementById("fm"), fmNote = document.getElementById("fm-note");
+  function dialCode() { var o = pays.options[pays.selectedIndex]; return o ? o.getAttribute("data-code") || "" : ""; }
+  function fullPhone(v) {
+    v = String(v || "").trim();
+    if (!v || /^(\+|00)/.test(v) || !dialCode()) return v;
+    return dialCode() + " " + v.replace(/^0+/, "");
+  }
+  function onCountry() {
+    var code = dialCode(), mali = pays.value === "Mali";
+    tel.placeholder = code ? code + " …" : "Avec l’indicatif du pays, ex. +44 …";
+    var hasPres = Array.prototype.some.call(fmt.options, function (o) { return /présentiel/i.test(o.text); });
+    if (mali && !hasPres) { var op = document.createElement("option"); op.textContent = "En présentiel (Bamako)"; op.value = "En présentiel (Bamako)"; fmt.appendChild(op); }
+    if (!mali) Array.prototype.slice.call(fmt.options).forEach(function (o) { if (/présentiel/i.test(o.text)) o.remove(); });
+    noteFmt();
+  }
+  function noteFmt() { if (fmNote) fmNote.hidden = !/présentiel/i.test(fmt.value); }
+  fmt.addEventListener("change", noteFmt);
+  pays.addEventListener("change", onCountry);
+  onCountry();
+
   // Places : on retire les formules complètes ; si tout est complet, on propose la liste d'attente
   (function () {
     var hh = { apikey: SB_KEY, "Content-Type": "application/json" };
@@ -214,7 +239,7 @@ input,select{font-family:inherit}
           box.className = "daq-closed";
           box.innerHTML = '<div style="background:#FFFFFF;border:1px solid #EFE3D2;border-radius:8px;padding:40px;display:flex;flex-direction:column;gap:18px;text-align:center">' +
             '<p style="margin:0;font-family:Cormorant Garamond,Georgia,serif;font-size:30px;color:#690404">Les inscriptions sont fermées pour le moment</p>' +
-            '<p style="margin:0;font-size:17px;line-height:1.7;color:#4A3B3D">Laisse ton prénom et ton numéro WhatsApp : nous te contacterons dès qu’une place se libère, in shāʾ Allāh.</p>' +
+            '<p style="margin:0;font-size:17px;line-height:1.7;color:#4A3B3D">Laisse ton prénom et ton numéro WhatsApp : nous te contacterons dès qu’une place se libère, in shaa الله.</p>' +
             '<form id="waitlist-form" style="display:flex;flex-direction:column;gap:12px;text-align:left">' +
             '<label for="wl-n" style="font-size:15px;font-weight:500">Prénom</label><input id="wl-n" required style="padding:14px 16px;border:1px solid #DCCAB2;border-radius:6px;font-size:16px">' +
             '<label for="wl-w" style="font-size:15px;font-weight:500">Numéro WhatsApp</label><input id="wl-w" type="tel" required placeholder="+223 70 00 00 00" style="padding:14px 16px;border:1px solid #DCCAB2;border-radius:6px;font-size:16px">' +
@@ -259,7 +284,9 @@ input,select{font-family:inherit}
       prenom: data.get("prenom"),
       age: data.get("age"),
       email: data.get("email") || "—",
-      whatsapp: data.get("whatsapp"),
+      pays: data.get("pays"),
+      tz: (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { return ""; } })(),
+      whatsapp: fullPhone(data.get("whatsapp")),
       niveau: data.get("niveau"),
       objectif: objectifWrap.hidden ? "—" : data.get("objectif"),
       jours: jours.join(", "),
@@ -276,7 +303,7 @@ input,select{font-family:inherit}
     function done() {
       form.reset();
       objectifWrap.hidden = true;
-      message.textContent = "Merci ! Ta demande a bien été envoyée. Nous te recontacterons très vite, in shāʾ Allāh.";
+      message.textContent = "Merci ! Ta demande a bien été envoyée. Nous te recontacterons très vite, in shaa الله.";
       button.disabled = false;
       button.textContent = "Envoyer ma demande";
     }
@@ -292,7 +319,7 @@ input,select{font-family:inherit}
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function (res) {
         done();
-        if (res && res.status === "waitlist") message.textContent = "Merci ! Les inscriptions sont fermées pour le moment pour cette formule. Tu es sur notre liste d’attente : nous te contacterons dès qu’une place se libère, in shāʾ Allāh.";
+        if (res && res.status === "waitlist") message.textContent = "Merci ! Les inscriptions sont fermées pour le moment pour cette formule. Tu es sur notre liste d’attente : nous te contacterons dès qu’une place se libère, in shaa الله.";
       })
       .catch(fail);
     // 2. Bonus : e-mail de notification, seulement si EmailJS est configuré
