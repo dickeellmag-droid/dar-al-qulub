@@ -61,11 +61,10 @@ textarea{resize:vertical}
 .cal-cell.today{border-color:#E3A07A;box-shadow:inset 0 0 0 1px #E3A07A}
 .cal-num{font-size:13px;color:#5E4E56}
 .chip{display:block;font-size:12px;line-height:1.3;padding:3px 6px;border-radius:5px;background:#6E3B55;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.chip.cancelled{background:#EEE;color:#777;text-decoration:line-through}
-.chip.moved{background:#EEE;color:#777;text-decoration:line-through}
-.chip.rescheduled,.chip.extra{background:#E3A07A;color:#2E1C26}
-.chip.group{background:#fff;color:#6E3B55;box-shadow:inset 0 0 0 1px #6E3B55}
-.chip.done{opacity:.55}
+.chip.done{background:#2E7D4F;color:#fff}
+.chip.cancelled{background:#C0392B;color:#fff;text-decoration:line-through}
+.chip.moved{background:#F3F3F3;color:#999;text-decoration:line-through}
+.chip.rescheduled{background:#fff;color:#6E3B55;box-shadow:inset 0 0 0 1px #6E3B55}
 .legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px;font-size:13px;color:#5E4E56}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .report{border-left:0;padding:22px 0;border-bottom:1px solid #F8ECE3}
@@ -412,7 +411,8 @@ var SB = (function () {
   }
 
   /* ---------- Rendu ---------- */
-  function pendingReq() { var n = 0; data.students.forEach(function (s) { s.requests.forEach(function (r) { if (r.status === "pending") n++; }); }); return n; }
+  function pendingReq() { var n = 0; data.students.forEach(function (s) { s.requests.forEach(function (r) { if (r.status === "pending" && r.type !== "propose") n++; }); }); return n; }
+  function proposalFor(o, key) { return o.code ? o.requests.filter(function (r) { return r.type === "propose" && r.status === "pending" && r.date + "T" + r.time === key; })[0] : null; }
   function render() {
     ui.dirty = false;
     if (!SB.hasSession()) return renderLock();
@@ -500,11 +500,13 @@ var SB = (function () {
       } else {
         if (x.status === "rescheduled") txt += ' <span class="badge">Nouvelle date</span>';
         if (x.status === "extra") txt += ' <span class="badge">Ponctuelle</span>';
-        right = x.status === "ok" ? '<button class="btn ghost small" data-act="moveOpen" data-k="' + key + '">Déplacer</button> <button class="btn danger small" data-act="cancelOcc" data-o="' + ref + '" data-k="' + key + '">Annuler</button>'
+        var pr = proposalFor(o, key);
+        if (pr) { var pnd = DAQ.instant(pr.newDate, pr.newTime); txt += ' <span class="badge">Proposé : ' + esc(dayEt(pnd) + " · " + times3(pnd, tzsOf(o))) + " (en attente)</span>"; }
+        right = pr ? '<button class="btn ghost small" data-act="delProposal" data-id="' + pr.id + '">Retirer la proposition</button>' : x.status === "ok" ? '<button class="btn ghost small" data-act="moveOpen" data-k="' + key + '">Déplacer</button> <button class="btn danger small" data-act="cancelOcc" data-o="' + ref + '" data-k="' + key + '">Annuler</button>'
           : '<button class="btn danger small" data-act="' + (x.status === "extra" ? "delExtra" : "restoreMove") + '" data-o="' + ref + '" data-k="' + key + '" data-f="' + (x.fromDate ? x.fromDate + "T" + x.fromTime : "") + '">Retirer</button>';
       }
       var row = '<div class="item"><span>' + txt + '</span><span style="display:flex;gap:8px;flex-wrap:wrap">' + right + "</span></div>";
-      if (ui.moveKey === key) row += '<form class="row soft" data-form="moveOcc" data-o="' + ref + '" data-k="' + key + '" style="align-items:flex-end;padding:16px;border-radius:8px;margin-bottom:8px"><div><label for="mv-date">Nouvelle date</label><input id="mv-date" name="date" type="date" required value="' + x.date + '"></div><div><label for="mv-time">Heure de Bamako</label><input id="mv-time" name="time" type="time" required value="' + x.time + '"></div><div style="flex:0 0 auto"><button class="btn" type="submit">Déplacer</button></div></form>';
+      if (ui.moveKey === key) row += '<form class="row soft" data-form="moveOcc" data-o="' + ref + '" data-k="' + key + '" style="align-items:flex-end;padding:16px;border-radius:8px;margin-bottom:8px"><div><label for="mv-date">Nouvelle date</label><input id="mv-date" name="date" type="date" required value="' + x.date + '"></div><div><label for="mv-time">Heure de Bamako</label><input id="mv-time" name="time" type="time" required value="' + x.time + '"></div><div style="flex:0 0 auto"><button class="btn" type="submit">' + (o.code ? "Proposer à " + esc(firstName(o.name)) : "Déplacer") + '</button></div></form>';
       return row;
     }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucune séance à venir.</p>';
     return h + "</div>";
@@ -575,7 +577,7 @@ var SB = (function () {
       '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn" type="submit">Créer et générer ses codes</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="newClose">Annuler</button></div></div></form>';
     if (!data.students.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucune élève pour l’instant.</p></div>';
     function card(s) {
-      var p = s.requests.filter(function (r) { return r.status === "pending"; }).length, g = s.groupId && grp(s.groupId);
+      var p = s.requests.filter(function (r) { return r.status === "pending" && r.type !== "propose"; }).length, g = s.groupId && grp(s.groupId);
       return '<div class="item"><div><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:26px">' + esc(s.name) + '</span><span class="badge code">' + esc(s.code) + "</span>" +
         '<span class="badge grey">' + (g ? esc(gLabel(g.name)) : "Individuel") + "</span>" + (p ? '<span class="badge red">' + p + " demande" + (p > 1 ? "s" : "") + "</span>" : "") + (s.graduated ? '<span class="badge green">Diplômée</span>' : "") +
         '</div><div class="muted" style="margin-top:4px">' + esc(s.graduated ? "Parcours terminé, alhamdulillah" : nextLabel(calOwner(s))) + '</div></div><button class="btn ghost small" data-act="openS" data-id="' + s.id + '">Ouvrir</button></div>';
@@ -588,11 +590,12 @@ var SB = (function () {
     var reqs = st.requests.slice().sort(function (a, b) { return (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) || (b.received || "").localeCompare(a.received || ""); });
     var h = '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Demandes d’annulation ou de déplacement</h2>';
     h += reqs.length ? '<div class="list">' + reqs.map(function (r) {
-      var tz = [tzOf(st)], dt = DAQ.instant(r.date, r.time), what = (r.type === "cancel" ? "Annuler la séance du " : "Déplacer la séance du ") + dayEt(dt) + " · " + times3(dt, tz);
-      if (r.type === "move" && r.newDate) { var nd = DAQ.instant(r.newDate, r.newTime); what += " → " + dayEt(nd) + " · " + times3(nd, tz); }
-      var b = r.status === "pending" ? '<span class="badge red">En attente</span>' : r.status === "approved" ? '<span class="badge green">Approuvée</span>' : '<span class="badge grey">Refusée</span>';
+      var tz = [tzOf(st)], dt = DAQ.instant(r.date, r.time), mine = r.type === "propose", what = (r.type === "cancel" ? "Annuler la séance du " : mine ? "Tu proposes de déplacer la séance du " : "Déplacer la séance du ") + dayEt(dt) + " · " + times3(dt, tz);
+      if ((r.type === "move" || mine) && r.newDate) { var nd = DAQ.instant(r.newDate, r.newTime); what += " → " + dayEt(nd) + " · " + times3(nd, tz); }
+      var b = mine ? (r.status === "pending" ? '<span class="badge">Attend sa réponse</span>' : r.status === "approved" ? '<span class="badge green">Acceptée</span>' : '<span class="badge grey">Refusée</span>')
+        : r.status === "pending" ? '<span class="badge red">En attente</span>' : r.status === "approved" ? '<span class="badge green">Approuvée</span>' : '<span class="badge grey">Refusée</span>';
       return '<div class="item"><div><div>' + b + " " + esc(what) + "</div>" + (r.reason ? '<div class="muted" style="margin-top:4px">« ' + esc(r.reason) + " »</div>" : "") + "</div>" +
-        (r.status === "pending" ? '<span style="display:flex;gap:8px"><button class="btn small" data-act="approve" data-id="' + r.id + '">Approuver</button><button class="btn danger small" data-act="refuse" data-id="' + r.id + '">Refuser</button></span>' : "") + "</div>";
+        (r.status === "pending" && mine ? '<button class="btn ghost small" data-act="delProposal" data-id="' + r.id + '">Retirer</button>' : r.status === "pending" ? '<span style="display:flex;gap:8px"><button class="btn small" data-act="approve" data-id="' + r.id + '">Approuver</button><button class="btn danger small" data-act="refuse" data-id="' + r.id + '">Refuser</button></span>' : "") + "</div>";
     }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucune demande.</p>';
     return h + "</div>";
   }
@@ -653,19 +656,25 @@ var SB = (function () {
   }
 
   /* ---------- Calendrier global ---------- */
+  function calCls(x, dt) {
+    if (x.status === "cancelled") return "cancelled";
+    if (x.status === "moved") return "moved";
+    if (dt.getTime() + (x.duration || 30) * 60000 < Date.now()) return "done";
+    return x.status === "rescheduled" ? "rescheduled" : "";
+  }
   function viewCalendar() {
     var y = ui.calY, m = ui.calM, from = DAQ.ymd(new Date(Date.UTC(y, m, 1))), to = DAQ.ymd(new Date(Date.UTC(y, m + 1, 0))), items = [];
     function add(o, label, title, extra) {
       DAQ.occurrences(o, from, to).forEach(function (x) {
         var dt = DAQ.instant(x.date, x.time);
-        items.push({ dt: dt, label: DAQ.localTime(dt) + " " + label, title: title + " · " + times3(dt, tzsOf(o)), cls: (x.status === "ok" ? (dt < new Date() ? "done" : "") : x.status) + (extra && x.status === "ok" ? " " + extra : "") });
+        items.push({ dt: dt, label: DAQ.localTime(dt) + " " + label, title: title + " · " + times3(dt, tzsOf(o)), cls: calCls(x, dt) });
       });
     }
     data.students.filter(function (s) { return !s.graduated && !(s.groupId && grp(s.groupId)); }).forEach(function (s) { add(s, firstName(s.name), s.name + " (" + s.code + ")"); });
     data.groups.filter(function (g) { return members(g).length; }).forEach(function (g) { add(g, g.name, gLabel(g.name), "group"); });
     return '<div class="cal-bar"><button class="btn ghost small" data-act="calPrev" aria-label="Mois précédent">←</button><h3>' + DAQ.monthTitle(y, m) + '</h3><button class="btn ghost small" data-act="calNext" aria-label="Mois suivant">→</button></div>' +
       DAQ.monthGrid(y, m, items) +
-      '<div class="legend"><span><i style="background:#6E3B55"></i>Cours</span><span><i style="background:#E3A07A"></i>Déplacé / ponctuel</span><span><i style="background:#DDD"></i>Annulé</span><span><i style="background:#fff;border:1px solid #6E3B55"></i>Groupe</span>' + "" + "</div>";
+      '<div class="legend"><span><i style="background:#2E7D4F"></i>Terminé</span><span><i style="background:#6E3B55"></i>À venir</span><span><i style="background:#C0392B"></i>Annulé</span><span><i style="background:#fff;border:1px solid #6E3B55"></i>Déplacé (nouvelle date)</span></div>';
   }
 
   /* ---------- Supports de cours ---------- */
@@ -783,6 +792,11 @@ var SB = (function () {
       case "restore": return run(async function () { var r0 = splitKey(el.getAttribute("data-k")); o.exceptions = o.exceptions.filter(function (e) { return !(e.date === r0.date && e.time === r0.time && e.type !== "extra"); }); await persistCal(o); });
       case "restoreMove": return run(async function () { var f = splitKey(el.getAttribute("data-f")); o.exceptions = o.exceptions.filter(function (e) { return !(e.type === "move" && e.date === f.date && e.time === f.time); }); await persistCal(o); });
       case "delExtra": return run(async function () { var x = splitKey(el.getAttribute("data-k")); o.exceptions = o.exceptions.filter(function (e) { return !(e.type === "extra" && e.date === x.date && e.time === x.time); }); await persistCal(o); });
+      case "delProposal":
+        return run(async function () {
+          await SB.remove("requests", id);
+          data.students.forEach(function (s) { s.requests = s.requests.filter(function (r) { return r.id !== id; }); });
+        });
       case "approve": case "refuse":
         var rq = st.requests.filter(function (r) { return r.id === id; })[0];
         return run(async function () {
@@ -862,7 +876,13 @@ var SB = (function () {
       case "addMember": var am = stu(v.sid); return run(async function () { await SB.update("students", am.id, { group_id: g.id }); am.groupId = g.id; });
       case "addSlot": return run(async function () { o.schedule.push({ id: DAQ.uid(), day: +v.day, time: v.time, duration: +v.duration }); o.schedule.sort(function (a, b) { return a.day - b.day || a.time.localeCompare(b.time); }); await persistCal(o); });
       case "addExtra": return run(async function () { o.exceptions.push({ type: "extra", date: v.date, time: v.time, duration: 30 }); ui.extraOpen = false; await persistCal(o); });
-      case "moveOcc": return run(async function () { var k = splitKey(f.getAttribute("data-k")); applyChange(o, { type: "move", date: k.date, time: k.time, newDate: v.date, newTime: v.time }); ui.moveKey = null; await persistCal(o); });
+      case "moveOcc":
+        if (o.code) return run(async function () {
+          var k = splitKey(f.getAttribute("data-k"));
+          var row = await SB.insert("requests", { student_id: o.id, type: "propose", date: k.date, time: k.time, new_date: v.date, new_time: v.time });
+          o.requests.unshift(mapRequest(row)); ui.moveKey = null;
+        }, "Proposition envoyée à " + firstName(o.name) + ".");
+        return run(async function () { var k = splitKey(f.getAttribute("data-k")); applyChange(o, { type: "move", date: k.date, time: k.time, newDate: v.date, newTime: v.time }); ui.moveKey = null; await persistCal(o); });
       case "changePw":
         if (v.pw !== v.pw2) { alert("Les deux mots de passe ne sont pas identiques."); return; }
         return run(async function () { await SB.changePassword(v.pw); }, "Mot de passe changé.");
