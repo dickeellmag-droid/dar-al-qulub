@@ -613,7 +613,7 @@ var SB = (function () {
     if (ui.editOpen) h += '<form class="card stack" data-form="editStudent" style="margin-bottom:24px"><h2 style="font-size:28px">Modifier</h2>' + studentForm(st) +
       '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn" type="submit">Enregistrer</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="editClose">Annuler</button></div><div style="flex:0 0 auto;margin-left:auto"><button class="btn danger" type="button" data-act="delStudent">Supprimer l’élève</button></div></div></form>';
     if (g) h += '<div class="card soft" style="margin-bottom:24px"><p style="margin:0">Calendrier du <b>' + esc(gLabel(g.name)) + '</b></p><p class="muted" style="margin:8px 0 0">' + esc(nextLabel(g)) + '</p><div style="margin-top:12px"><button class="btn ghost small" data-act="openG" data-id="' + g.id + '">Gérer le calendrier du groupe</button></div></div>';
-    else h += zoomBlock(st) + scheduleBlock(st) + sessionsBlock(st);
+    else h += scheduleBlock(st) + sessionsBlock(st);
     h += requestsBlock(st);
     h += reportsBlock(st, "Rapports personnels", "");
     return h;
@@ -648,7 +648,7 @@ var SB = (function () {
     }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucune élève dans ce groupe.</p>';
     if (others.length) h += '<form class="row" data-form="addMember" style="align-items:flex-end"><div><label for="am-s">Ajouter une élève existante</label><select id="am-s" name="sid">' + others.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + " (" + esc(s.code) + ")</option>"; }).join("") + '</select></div><div style="flex:0 0 auto"><button class="btn ghost" type="submit">Ajouter</button></div></form>';
     h += '</div>';
-    h += zoomBlock(g) + scheduleBlock(g) + sessionsBlock(g) + reportsBlock(g, "Rapports du groupe", "");
+    h += scheduleBlock(g) + sessionsBlock(g) + reportsBlock(g, "Rapports du groupe", "");
     return h;
   }
 
@@ -688,6 +688,9 @@ var SB = (function () {
   function viewSave() {
     var s = data.settings, ind = data.students.filter(function (x) { return !x.groupId && !x.graduated; }).length, grpN = data.students.filter(function (x) { return x.groupId && !x.graduated; }).length;
     var h = '<h1 style="font-size:44px;margin-bottom:24px">Réglages</h1>' +
+      '<form class="card stack" data-form="saveGlobalZoom" style="margin-bottom:24px"><h2 style="font-size:30px">Lien Zoom des cours</h2>' +
+      '<div><label for="gz">Un seul lien pour toutes les élèves et tous les cours</label><input id="gz" name="zoom" type="url" placeholder="https://zoom.us/j/…" value="' + esc(s.zoom_link || "") + '"></div>' +
+      '<div><button class="btn" type="submit">Enregistrer</button></div></form>' +
       '<form class="card stack" data-form="saveSettings" style="margin-bottom:24px"><h2 style="font-size:30px">Places disponibles</h2>' +
 
       '<div class="row"><div><label for="st-ind">Places en individuel</label><input id="st-ind" name="individual_limit" type="number" min="0" max="200" value="' + s.individual_limit + '"></div>' +
@@ -865,6 +868,8 @@ var SB = (function () {
         return run(async function () { await SB.changePassword(v.pw); }, "Mot de passe changé.");
       case "saveZoom":
         return run(async function () { await SB.update(o.code ? "students" : "groups", o.id, { zoom_link: v.zoom || null }); o.zoom = v.zoom; }, "Lien Zoom enregistré.");
+      case "saveGlobalZoom":
+        return run(async function () { await SB.update("settings", 1, { zoom_link: v.zoom || null }); data.settings.zoom_link = v.zoom || null; }, "Lien Zoom enregistré.");
       case "saveSettings":
         var ns2 = { individual_limit: Math.max(0, +v.individual_limit || 0), group_count: Math.max(0, +v.group_count || 0), group_size: Math.max(1, +v.group_size || 1) };
         return run(async function () { await SB.update("settings", 1, ns2); Object.assign(data.settings, ns2); }, "Réglages enregistrés.");
