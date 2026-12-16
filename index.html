@@ -135,29 +135,25 @@ a[style*="999px"]:focus-visible,button:focus-visible{outline:2px solid #E3A07A;o
 
 </div>
 <style>
-@keyframes dqBook{0%{transform:none}20%{transform:rotate(-7deg) scale(1.08)}45%{transform:rotate(6deg) scale(1.12)}70%{transform:rotate(-3deg) scale(1.04)}100%{transform:none}}
-@keyframes dqFloat{0%,100%{transform:translateY(0) rotate(-3deg) scale(.96)}50%{transform:translateY(-10px) rotate(3deg) scale(1.04)}}
+@keyframes dqBook{0%{transform:none}40%{transform:rotate(-4deg) scale(1.06)}100%{transform:none}}
+@keyframes dqFloat{0%,100%{transform:none}50%{transform:rotate(-4deg) scale(1.06)}}
 @keyframes dqDot{0%,80%,100%{opacity:.2}40%{opacity:1}}
-img.dq-book-play{animation:dqBook .75s cubic-bezier(.3,1.4,.5,1)}
-img[src^="data:image/svg"]{cursor:pointer}
+img.dq-book-play{animation:dqBook .5s ease}
+img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^="data:image/svg"]:hover{transform:rotate(-4deg) scale(1.06)}
 #dq-loader{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:rgba(255,255,255,.88);opacity:0;pointer-events:none;transition:opacity .25s ease}
 #dq-loader.on{opacity:1;pointer-events:auto}
-#dq-loader img{width:110px;height:auto;animation:dqFloat 1.4s ease-in-out infinite}
+#dq-loader img{width:110px;height:auto;animation:dqFloat 1.6s ease-in-out infinite}
 #dq-loader p{margin:0;font-family:Jost,Inter,system-ui,sans-serif;font-size:15px;letter-spacing:.08em;color:#6E3B55}
 #dq-loader p span{animation:dqDot 1.2s infinite}#dq-loader p span:nth-child(2){animation-delay:.2s}#dq-loader p span:nth-child(3){animation-delay:.4s}
 @media (prefers-reduced-motion: reduce){img.dq-book-play,#dq-loader img{animation:none}}
 </style>
 <script>
 (function () {
-  // Le livre s'anime à chaque clic
+  // Le livre se penche à chaque clic
   document.addEventListener("click", function (e) {
     var img = e.target.closest && e.target.closest('img[src^="data:image/svg"]');
     if (!img || img.closest("#dq-loader")) return;
     img.classList.remove("dq-book-play"); void img.offsetWidth; img.classList.add("dq-book-play");
-    var a = img.closest("a[href]");
-    if (a && !e.metaKey && !e.ctrlKey && !e.shiftKey && a.target !== "_blank") {
-      e.preventDefault(); var href = a.href; setTimeout(function () { location.href = href; }, 420);
-    }
   }, true);
   // Animation de chargement
   var box = null, timer = null, count = 0;
