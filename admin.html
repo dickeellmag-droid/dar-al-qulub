@@ -414,6 +414,7 @@ var SB = (function () {
   /* ---------- Rendu ---------- */
   function pendingReq() { var n = 0; data.students.forEach(function (s) { s.requests.forEach(function (r) { if (r.status === "pending") n++; }); }); return n; }
   function render() {
+    ui.dirty = false;
     if (!SB.hasSession()) return renderLock();
     topActions.innerHTML = '<span style="display:flex;gap:8px"><button class="btn ghost small" data-act="refresh">Actualiser</button><button class="btn ghost small" data-act="lock">Se déconnecter</button></span>';
     var p = pendingReq(), pa = data.applications.filter(function (x) { return x.status === "pending"; }).length;
@@ -885,7 +886,15 @@ var SB = (function () {
   });
 
   // Nouvelles inscriptions ou demandes : on recharge quand on revient sur l'onglet
-  window.addEventListener("focus", function () { if (SB.hasSession() && !ui.busy && data.loaded && Date.now() - Date.parse(data.loaded) > 30000) run(loadAll); });
+  // ne pas rafraîchir si elle est en train de remplir un formulaire ou de choisir un fichier
+  app.addEventListener("input", function () { ui.dirty = true; });
+  app.addEventListener("change", function () { ui.dirty = true; });
+  app.addEventListener("click", function (e) { if (e.target && e.target.type === "file") ui.dirty = true; });
+  window.addEventListener("focus", function () {
+    var picked = Array.prototype.some.call(app.querySelectorAll("input[type=file]"), function (i) { return i.files && i.files.length; });
+    if (ui.dirty || picked) return;
+    if (SB.hasSession() && !ui.busy && data.loaded && Date.now() - Date.parse(data.loaded) > 30000) run(loadAll);
+  });
 
   if (SB.hasSession()) { app.innerHTML = '<div class="center"><p class="muted">Chargement…</p></div>'; run(loadAll); } else renderLock();
 })();
