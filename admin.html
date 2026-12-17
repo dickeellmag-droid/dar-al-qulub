@@ -323,7 +323,7 @@ var SB = (function () {
     adminRpc: async function (fn, args) { return rpc(fn, args, await token()); },
     // Fichiers (supports de cours) dans le stockage « materiel »
     upload: async function (path, file) {
-      var r = await fetch(BASE + "/storage/v1/object/materiel/" + path, { method: "POST", headers: { apikey: KEY, Authorization: "Bearer " + (await token()), "Content-Type": file.type || "application/octet-stream", "x-upsert": "true" }, body: file });
+      var r = await fetch(BASE + "/storage/v1/object/materiel/" + path, { method: "POST", headers: { apikey: KEY, Authorization: "Bearer " + (await token()), "Content-Type": file.type || "application/octet-stream" }, body: file });
       if (!r.ok) { var t = await r.text(); var e = new Error("Envoi du fichier impossible (" + r.status + ") " + t.slice(0, 120)); e.status = r.status === 401 ? 401 : r.status; throw e; }
       return BASE + "/storage/v1/object/public/materiel/" + path;
     },
