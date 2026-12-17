@@ -46,6 +46,8 @@ textarea{resize:vertical}
 .badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;letter-spacing:.03em;background:#F9EBE0;color:#8A4E2E}
 .badge.red{background:#6E3B55;color:#fff}
 .badge.grey{background:#EEE;color:#555}
+.badge.apricot{background:#2E7D4F;color:#fff}
+.badge.plum{background:#fff;color:#6E3B55;box-shadow:inset 0 0 0 1px #6E3B55}
 .badge.green{background:#E3F1E8;color:#1F5A38}
 .list{display:flex;flex-direction:column}
 .item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border-bottom:1px solid #F8ECE3}
@@ -321,7 +323,7 @@ var SB = (function () {
     adminRpc: async function (fn, args) { return rpc(fn, args, await token()); },
     // Fichiers (supports de cours) dans le stockage « materiel »
     upload: async function (path, file) {
-      var r = await fetch(BASE + "/storage/v1/object/materiel/" + path, { method: "POST", headers: { apikey: KEY, Authorization: "Bearer " + (await token()), "Content-Type": file.type || "application/octet-stream", "x-upsert": "true" }, body: file });
+      var r = await fetch(BASE + "/storage/v1/object/materiel/" + path, { method: "POST", headers: { apikey: KEY, Authorization: "Bearer " + (await token()), "Content-Type": file.type || "application/octet-stream" }, body: file });
       if (!r.ok) { var t = await r.text(); var e = new Error("Envoi du fichier impossible (" + r.status + ") " + t.slice(0, 120)); e.status = r.status === 401 ? 401 : r.status; throw e; }
       return BASE + "/storage/v1/object/public/materiel/" + path;
     },
@@ -492,7 +494,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     if (st.graduated) return '<p class="muted">Ton parcours est terminé, il n’y a plus de cours à modifier.</p>';
     var up = DAQ.upcoming(st, 16).filter(function (o) { return o.status !== "cancelled" && o.status !== "moved"; });
     var h = '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Demander une annulation ou un déplacement</h2>' +
-      '<p class="muted" style="margin:0">Ton enseignante reçoit ta demande et te répond ici. Si elle l’approuve, ton calendrier se met à jour tout seul.' + (st.groupName ? " Pour un cours de groupe, elle décide pour tout le groupe." : "") + "</p>";
+      '<p class="muted" style="margin:0">Ton calendrier sera mis à jour une fois ta demande approuvée.' + (st.groupName ? " Pour un cours de groupe, elle décide pour tout le groupe." : "") + "</p>";
     if (!up.length) return h + '<p class="muted">Aucun cours à venir.</p></div>';
     h += '<form class="stack" data-form="request">' +
       '<div><label for="rq-occ">Quel cours ?</label><select id="rq-occ" name="occ" required>' + up.map(function (o) { return '<option value="' + o.date + "T" + o.time + '">' + esc(occLabel(o)) + "</option>"; }).join("") + "</select></div>" +
