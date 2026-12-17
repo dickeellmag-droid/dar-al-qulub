@@ -748,8 +748,8 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
       data.students.filter(function (s) { return !s.graduated; }).map(function (s) { return '<option value="s:' + s.id + '">' + esc(s.name) + " (" + esc(s.code) + ")</option>"; }).join("");
     var h = '<h1 style="font-size:44px;margin-bottom:24px">Supports de cours</h1>' +
       '<form class="card soft stack" data-form="addMaterial" style="margin-bottom:28px"><h2 style="font-size:28px">Ajouter un document</h2>' +
-      '<div class="row"><div><label for="mt-title">Titre</label><input id="mt-title" name="title" required placeholder="ex. Livre Al-Qāʿida An-Nūrāniyya"></div><div><label for="mt-for">Pour qui ?</label><select id="mt-for" name="for">' + opts + "</select></div></div>" +
-      '<div><label for="mt-file">Fichier (PDF, image, audio…)</label><input id="mt-file" name="file" type="file" required></div>' +
+      '<div class="row"><div><label for="mt-title">Titre</label><input id="mt-title" name="title" placeholder="Titre du document (facultatif)"></div><div><label for="mt-for">Pour qui ?</label><select id="mt-for" name="for">' + opts + "</select></div></div>" +
+      '<div><label for="mt-file">Fichier (PDF, image, audio…)</label><input id="mt-file" name="file" type="file"><p id="mt-err" style="color:#C0392B;margin:6px 0 0;font-size:14px"></p></div>' +
       '<div><button class="btn" type="submit">Publier le document</button></div></form>';
     if (!data.materials.length) return h + '<p class="muted">Aucun document publié pour l’instant.</p>';
     return h + '<div class="card"><div class="list">' + data.materials.map(function (m) {
@@ -967,6 +967,8 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
         return run(async function () { await SB.update("settings", 1, ns2); Object.assign(data.settings, ns2); }, "Réglages enregistrés.");
       case "addMaterial":
         var file = f.querySelector("input[type=file]").files[0];
+        if (!file) { document.getElementById("mt-err").textContent = "Choisis d’abord un fichier avec « Choose File »."; return; }
+        if (!v.title) v.title = file.name.replace(/\.[^.]+$/, "");
         return run(async function () {
           var safe = file.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]+/g, "-").slice(-80);
           var path = DAQ.uid() + "-" + safe, url = await SB.upload(path, file);
