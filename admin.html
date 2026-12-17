@@ -548,7 +548,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     return h;
   }
   function sessionsBlock(o) {
-    var ref = ownerRef(o), up = DAQ.upcoming(o, 12);
+    var ref = ownerRef(o), all = DAQ.upcoming(o, 12), up = ui.allSessions ? all : all.slice(0, 2);
     var h = '<div class="card stack" style="margin-bottom:24px"><div class="row" style="align-items:center"><h2 style="font-size:30px;flex:1 1 auto">Prochaines séances</h2><div style="flex:0 0 auto"><button class="btn ghost small" data-act="extraOpen">+ Séance ponctuelle</button></div></div>';
     if (ui.extraOpen) h += '<form class="row soft" data-form="addExtra" data-o="' + ref + '" style="align-items:flex-end;padding:16px;border-radius:8px"><div><label for="ex-date">Date</label><input id="ex-date" name="date" type="date" required></div><div><label for="ex-time">Heure (Eastern)</label><input id="ex-time" name="time" type="time" required value="13:00"></div><div style="flex:0 0 auto"><button class="btn" type="submit">Ajouter</button></div></form>';
     h += up.length ? '<div class="list">' + up.map(function (x) {
@@ -568,6 +568,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
       if (ui.moveKey === key) row += '<form class="row soft" data-form="moveOcc" data-o="' + ref + '" data-k="' + key + '" style="align-items:flex-end;padding:16px;border-radius:8px;margin-bottom:8px"><div><label for="mv-date">Nouvelle date</label><input id="mv-date" name="date" type="date" required value="' + mlToEt(x.date, x.time).date + '"></div><div><label for="mv-time">Heure (Eastern)</label><input id="mv-time" name="time" type="time" required value="' + mlToEt(x.date, x.time).time + '"></div><div style="flex:0 0 auto"><button class="btn" type="submit">' + (o.code ? "Proposer à " + esc(firstName(o.name)) : "Déplacer") + '</button></div></form>';
       return row;
     }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucune séance à venir.</p>';
+    if (all.length > 2) h += '<div><button class="btn ghost small" data-act="toggleSessions">' + (ui.allSessions ? "Voir moins" : "Voir les autres séances") + "</button></div>";
     return h + "</div>";
   }
   function reportsBlock(o, title, hint) {
@@ -824,7 +825,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
       case "tab": ui.tab = el.getAttribute("data-v"); ui.editOpen = ui.extraOpen = ui.newOpen = false; ui.moveKey = null; break;
       case "newOpen": ui.newOpen = true; break;
       case "newClose": ui.newOpen = false; break;
-      case "openS": ui.sid = id; ui.tab = "student"; ui.editOpen = ui.extraOpen = false; ui.moveKey = null; window.scrollTo(0, 0); break;
+      case "openS": ui.sid = id; ui.tab = "student"; ui.editOpen = ui.extraOpen = false; ui.moveKey = null; ui.allSessions = false; window.scrollTo(0, 0); break;
       case "openG": ui.gid = id; ui.tab = "group"; ui.editOpen = ui.extraOpen = false; ui.moveKey = null; window.scrollTo(0, 0); break;
       case "editOpen": ui.editOpen = !ui.editOpen; break;
       case "editClose": ui.editOpen = false; break;
@@ -857,6 +858,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
       case "restore": return run(async function () { var r0 = splitKey(el.getAttribute("data-k")); o.exceptions = o.exceptions.filter(function (e) { return !(e.date === r0.date && e.time === r0.time && e.type !== "extra"); }); await persistCal(o); });
       case "restoreMove": return run(async function () { var f = splitKey(el.getAttribute("data-f")); o.exceptions = o.exceptions.filter(function (e) { return !(e.type === "move" && e.date === f.date && e.time === f.time); }); await persistCal(o); });
       case "delExtra": return run(async function () { var x = splitKey(el.getAttribute("data-k")); o.exceptions = o.exceptions.filter(function (e) { return !(e.type === "extra" && e.date === x.date && e.time === x.time); }); await persistCal(o); });
+      case "toggleSessions": ui.allSessions = !ui.allSessions; return render();
       case "delProposal":
         return run(async function () {
           await SB.remove("requests", id);
