@@ -62,8 +62,10 @@ textarea{resize:vertical}
 .cal-cell.has{background:#FDF6F1}
 .cal-cell.today{border-color:#E3A07A;box-shadow:inset 0 0 0 1px #E3A07A}
 .cal-num{font-size:13px;color:#5E4E56}
-.chip{display:block;font-size:12px;line-height:1.3;padding:3px 6px;border-radius:5px;background:#6E3B55;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip{display:block;font-size:12px;line-height:1.3;padding:3px 6px;border-radius:5px;background:#6E3B55;color:#fff;overflow:hidden;white-space:normal;word-break:break-word}
+.chip b{font-weight:600}
 .chip.done{background:#2E7D4F;color:#fff}
+.chip.done b::after{content:" ✓"}
 .chip.cancelled{background:#C0392B;color:#fff;text-decoration:line-through}
 .chip.moved{background:#F3F3F3;color:#999;text-decoration:line-through}
 .chip.rescheduled{background:#fff;color:#6E3B55;box-shadow:inset 0 0 0 1px #6E3B55}
@@ -86,6 +88,39 @@ textarea{resize:vertical}
 .hidden{display:none !important}
 @media (max-width:640px){.cal-cell{min-height:64px;padding:4px}.chip{font-size:10px;padding:2px 4px}.wrap{padding:28px 16px 64px}}
 @media (prefers-reduced-motion:reduce){*{transition:none !important}}
+
+.rp-date{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#8A7A82;margin-bottom:2px}
+.rp-list{list-style:none;padding:0;margin:6px 0 10px;display:grid;gap:4px}
+.rp-list li{padding-left:24px;position:relative}
+.rp-list li::before{content:"✓";position:absolute;left:0;color:#2E7D4F;font-weight:600}
+.rp-h{margin:10px 0 2px;font-weight:500;color:#6E3B55}
+.ck{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.ck label{display:flex;gap:6px;align-items:center;font-weight:400;border:1px solid #EED3C3;border-radius:999px;padding:6px 12px;cursor:pointer;background:#fff}
+.ck label:has(input:checked){background:#6E3B55;color:#fff;border-color:#6E3B55}
+.ck input{width:15px;height:15px;accent-color:#E3A07A}
+.cal-legend-names{display:flex;flex-wrap:wrap;gap:10px 16px;margin-top:10px;font-size:13px}
+.cal-legend-names i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.rp-note{margin:8px 0;padding:10px 14px;background:#FDF6F1;border-radius:8px;font-style:italic}
+.rp-letters-box{margin:10px 0}
+.rp-letters{display:flex;flex-wrap:wrap;gap:8px;direction:rtl}
+.rp-letters span{font-family:Amiri,serif;font-size:30px;line-height:1;min-width:48px;height:52px;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;background:#FBE3D3;color:#6E3B55;padding:0 8px}
+.prog{margin-top:14px;padding:14px 16px;border:1px solid #F6E3D7;border-radius:10px;background:#fff}
+.prog-top{display:flex;justify-content:space-between;gap:10px;font-size:14px;margin-bottom:8px;color:#4A3A42}
+.prog-top b{color:#6E3B55;font-weight:500}
+.prog-bar{height:12px;border-radius:999px;background:#F6E3D7;overflow:hidden}
+.prog-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#E3A07A,#6E3B55);transition:width .6s ease}
+.ck-letters{direction:rtl}
+.ck-letters label{font-family:Amiri,serif;font-size:24px;padding:4px 12px;min-width:44px;justify-content:center}
+.ck-letters input{display:none}
+.rp-tools{display:flex;gap:8px;justify-content:flex-end;margin-bottom:12px}
+.rp-fold summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0}
+.rp-fold summary::-webkit-details-marker{display:none}
+.rp-fold summary>span{display:flex;flex-direction:column}
+.rp-title{font-family:"Cormorant Garamond",serif;font-size:26px;color:#6E3B55;line-height:1.1}
+.rp-sub{font-size:14px;color:#8A7A82;margin-top:2px}
+.rp-chev{width:12px;height:12px;border-right:2px solid #6E3B55;border-bottom:2px solid #6E3B55;transform:rotate(45deg);transition:transform .25s ease;flex:0 0 auto;margin-right:6px}
+.rp-fold[open] .rp-chev{transform:rotate(-135deg)}
+.rp-fold[open] summary{margin-bottom:8px}
 
 </style>
 </head>
@@ -187,10 +222,34 @@ var DAQ = (function () {
     for (var dnum = 1; dnum <= days; dnum++) {
       var k = year + "-" + pad(month + 1) + "-" + pad(dnum), list = (byDay[k] || []).sort(function (a, b) { return a.dt - b.dt; });
       h += '<div class="cal-cell' + (k === todayK ? " today" : "") + (list.length ? " has" : "") + '"><span class="cal-num">' + dnum + "</span>";
-      list.forEach(function (it) { h += '<span class="chip ' + (it.cls || "") + '" title="' + esc(it.title || it.label) + '">' + esc(it.label) + "</span>"; });
+      list.forEach(function (it) {
+        var st = it.color ? (it.cls === "rescheduled" ? ' style="color:' + it.color + ';box-shadow:inset 0 0 0 2px ' + it.color + '"' : it.cls ? "" : ' style="background:' + it.color + '"') : "";
+        h += '<span class="chip ' + (it.cls || "") + '"' + st + ' title="' + esc(it.title || it.label) + '">' + (it.time ? "<b>" + esc(it.time) + "</b> " + esc(it.name) : esc(it.label)) + "</span>";
+      });
       h += "</div>";
     }
     return h + "</div>";
+  }
+  // Rapport : lignes « # titre », « ✓ point », « @lettres: … », « @prog: n », texte libre
+  var TOTAL_LECONS = 17;
+  function reportProg(txt) { var m = /@prog:\s*(\d+)/.exec(String(txt || "")); return m ? +m[1] : null; }
+  function progressBar(n) {
+    var pct = Math.max(0, Math.min(100, Math.round(n / TOTAL_LECONS * 100)));
+    return '<div class="prog"><div class="prog-top"><span>Ta progression dans la Qāʿida Nūrāniyya</span><b>' + n + " / " + TOTAL_LECONS + ' leçons</b></div><div class="prog-bar"><i style="width:' + pct + '%"></i></div></div>';
+  }
+  function reportHtml(txt, withProg) {
+    var lines = String(txt || "").split("\n"), out = "", list = [], letters = "", prog = null;
+    function flush() { if (list.length) { out += '<ul class="rp-list">' + list.join("") + "</ul>"; list = []; } }
+    lines.forEach(function (l) {
+      var t = l.trim(); if (!t) return;
+      if (/^@lettres:/.test(t)) { var ls = t.replace(/^@lettres:\s*/, "").split(/\s+/).filter(Boolean); if (ls.length) letters = '<div class="rp-letters-box"><p class="rp-h">Lettres à retravailler</p><div class="rp-letters">' + ls.map(function (x) { return '<span lang="ar">' + esc(x) + "</span>"; }).join("") + "</div></div>"; return; }
+      if (/^@prog:/.test(t)) { prog = reportProg(t); return; }
+      if (/^✓/.test(t)) list.push("<li>" + esc(t.replace(/^✓\s*/, "")) + "</li>");
+      else if (/^#/.test(t)) { flush(); out += '<p class="rp-h">' + esc(t.replace(/^#\s*/, "")) + "</p>"; }
+      else { flush(); out += '<p class="rp-note">' + esc(t) + "</p>"; }
+    });
+    flush();
+    return out + letters + (withProg && prog !== null ? progressBar(prog) : "");
   }
   function monthTitle(y, m) { var s = MOIS[m] + " " + y; return s.charAt(0).toUpperCase() + s.slice(1); }
 
@@ -264,7 +323,7 @@ var DAQ = (function () {
     JOURS: JOURS, esc: esc, nl2br: nl2br, uid: uid, pad: pad, ymd: ymd, parseYmd: parseYmd, instant: instant,
     localTime: localTime, localDateLong: localDateLong, dayLabel: dayLabel, localYmd: localYmd, bamakoLabel: bamakoLabel,
     fromLocalInputs: fromLocalInputs, toLocalInputs: toLocalInputs, sameTz: sameTz,
-    occurrences: occurrences, upcoming: upcoming, monthGrid: monthGrid, monthTitle: monthTitle,
+    occurrences: occurrences, upcoming: upcoming, monthGrid: monthGrid, monthTitle: monthTitle, reportHtml: reportHtml, reportProg: reportProg, progressBar: progressBar, TOTAL_LECONS: TOTAL_LECONS,
     pack: pack, unpack: unpack, encodePlain: encodePlain, decodePlain: decodePlain, sha: sha
   };
 })();
@@ -571,17 +630,55 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     if (all.length > 2) h += '<div><button class="btn ghost small" data-act="toggleSessions">' + (ui.allSessions ? "Voir moins" : "Voir les autres séances") + "</button></div>";
     return h + "</div>";
   }
+  var LESSONS = ["Leçon " + 1, "Leçon 2", "Leçon 3", "Leçon 4", "Leçon 5", "Leçon 6", "Leçon 7", "Leçon 8", "Leçon 9", "Leçon 10", "Leçon 11", "Leçon 12", "Leçon 13", "Leçon 14", "Leçon 15", "Leçon 16", "Leçon 17", "Lecture du muṣḥaf"];
+  var WORKED = ["Révision de la leçon précédente", "Nouvelle leçon", "Makhārij (prononciation)", "Ḥarakāt", "Tanwīn", "Madd (allongements)", "Sukūn", "Shadda", "Lecture fluide", "Lecture dans le muṣḥaf"];
+  var LEVELS = ["Excellent", "Très bien", "Bien", "À revoir"];
+  var LETTERS = "ا ب ت ث ج ح خ د ذ ر ز س ش ص ض ط ظ ع غ ف ق ك ل م ن ه و ي ء".split(" ");
+  var LSTATUS = [["done", "Terminée ✓"], ["doing", "En cours"], ["back", "À reprendre"]];
+  function currentProg(o) {
+    var reps = o.reports.slice().sort(function (a, b) { return b.date.localeCompare(a.date); });
+    for (var i = 0; i < reps.length; i++) { var p = DAQ.reportProg(reps[i].content); if (p !== null) return p; }
+    return 0;
+  }
+  var TODO = ["Réviser la leçon du jour", "Réécouter l’audio", "Lire 10 minutes par jour", "Travailler les lettres difficiles", "Préparer la leçon suivante"];
+  function ckGroup(label, name, items) {
+    return '<div><label>' + label + '</label><div class="ck">' + items.map(function (x) { return '<label><input type="checkbox" name="' + name + '" value="' + esc(x) + '"> ' + esc(x) + "</label>"; }).join("") + "</div></div>";
+  }
+  function buildReport(f, v) {
+    function all(n) { return Array.prototype.map.call(f.querySelectorAll("input[name=" + n + "]:checked"), function (x) { return x.value; }); }
+    var c = [], st = (f.querySelector("input[name=lstatus]:checked") || {}).value;
+    if (v.lesson) {
+      var n = LESSONS.indexOf(v.lesson) + 1;
+      c.push("# " + v.lesson + (st === "done" ? " : terminée ✓" : st === "back" ? " : à reprendre" : " : en cours"));
+      if (n >= 1 && n <= DAQ.TOTAL_LECONS) c.push("@prog: " + (st === "done" ? n : n - 1));
+      else if (v.lesson === "Lecture du muṣḥaf") c.push("@prog: " + DAQ.TOTAL_LECONS);
+    }
+    var w = all("worked"); if (w.length) { c.push("# Travaillé aujourd’hui"); w.forEach(function (x) { c.push("✓ " + x); }); }
+    if (v.level) c.push("# Niveau : " + v.level);
+    if (v.note) c.push(v.note);
+    var lt = all("letters"); if (lt.length) c.push("@lettres: " + lt.join(" "));
+    var td = all("todo");
+    return { content: c.join("\n") || "Cours effectué.", suggestions: td.length ? td.map(function (x) { return "✓ " + x; }).join("\n") : null };
+  }
   function reportsBlock(o, title, hint) {
     var ref = ownerRef(o);
     var h = '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">' + title + "</h2>" + (hint ? '<p class="muted" style="margin:0">' + hint + "</p>" : "") +
-      '<form class="stack soft" data-form="addReport" data-o="' + ref + '" style="padding:18px;border-radius:8px"><div class="row"><div style="flex:0 1 220px"><label for="rp-date">Date du cours</label><input id="rp-date" name="date" type="date" required value="' + DAQ.localYmd(new Date()) + '"></div></div>' +
-      '<div><label for="rp-content">Ce que nous avons vu</label><textarea id="rp-content" name="content" rows="4" required></textarea></div>' +
-      '<div><label for="rp-sugg">Suggestions pour la suite</label><textarea id="rp-sugg" name="suggestions" rows="3"></textarea></div>' +
+      '<form class="stack soft" data-form="addReport" data-o="' + ref + '" style="padding:18px;border-radius:8px">' +
+      '<div class="row"><div style="flex:0 1 220px"><label for="rp-date">Date du cours</label><input id="rp-date" name="date" type="date" required value="' + DAQ.localYmd(new Date()) + '"></div>' +
+      '<div style="flex:0 1 220px"><label for="rp-lesson">Leçon travaillée</label><select id="rp-lesson" name="lesson"><option value="">—</option>' + LESSONS.map(function (l, i) { return "<option" + (i === Math.min(currentProg(o), LESSONS.length - 1) ? " selected" : "") + ">" + esc(l) + "</option>"; }).join("") + "</select></div>" +
+      '<div style="flex:1 1 300px"><label>Cette leçon est…</label><div class="ck">' + LSTATUS.map(function (x, i) { return '<label><input type="radio" name="lstatus" value="' + x[0] + '"' + (i === 1 ? " checked" : "") + "> " + x[1] + "</label>"; }).join("") + "</div></div></div>" +
+      '<p class="muted" style="margin:-6px 0 0;font-size:13px">Progression actuelle : ' + currentProg(o) + " / " + DAQ.TOTAL_LECONS + " leçons</p>" +
+      ckGroup("Travaillé aujourd’hui", "worked", WORKED) +
+      '<div><label>Niveau aujourd’hui</label><div class="ck">' + LEVELS.map(function (l, i) { return '<label><input type="radio" name="level" value="' + esc(l) + '"' + (i === 1 ? " checked" : "") + "> " + esc(l) + "</label>"; }).join("") + "</div></div>" +
+      '<div><label>Lettres encore difficiles</label><div class="ck ck-letters">' + LETTERS.map(function (x) { return '<label><input type="checkbox" name="letters" value="' + x + '">' + x + "</label>"; }).join("") + "</div></div>" +
+      ckGroup("À faire avant le prochain cours", "todo", TODO) +
+      '<div><label for="rp-note">Petit mot (facultatif)</label><input id="rp-note" name="note" placeholder="Ex. Bravo pour tes progrès !"></div>' +
       '<div><button class="btn" type="submit">Publier le rapport</button></div></form>';
     var reps = o.reports.slice().sort(function (a, b) { return b.date.localeCompare(a.date); });
+    var asc = reps.slice().sort(function (a, b) { return a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)); });
     h += reps.length ? "<div>" + reps.map(function (r) {
-      return '<div class="report"><div class="row" style="align-items:center"><h4 style="flex:1 1 auto;margin:0">' + esc(cap(DAQ.dayLabel(r.date))) + '</h4><div style="flex:0 0 auto"><button class="btn danger small" data-act="delReport" data-o="' + ref + '" data-id="' + r.id + '">Supprimer</button></div></div><p style="margin-top:10px">' + DAQ.nl2br(r.content) + "</p>" +
-        (r.suggestions ? '<div class="sugg"><b>Suggestions</b>' + DAQ.nl2br(r.suggestions) + "</div>" : "") + "</div>";
+      return '<div class="report"><div class="row" style="align-items:center"><div style="flex:1 1 auto"><div class="rp-date">' + esc(cap(DAQ.dayLabel(r.date))) + '</div><h4 style="margin:0">Rapport ' + (asc.indexOf(r) + 1) + '</h4></div><div style="flex:0 0 auto"><button class="btn danger small" data-act="delReport" data-o="' + ref + '" data-id="' + r.id + '">Supprimer</button></div></div><div style="margin-top:10px">' + DAQ.reportHtml(r.content) + "</div>" +
+        (r.suggestions ? '<div class="sugg"><b>À faire avant le prochain cours</b>' + DAQ.reportHtml(r.suggestions) + "</div>" : "") + (DAQ.reportProg(r.content) !== null ? DAQ.progressBar(DAQ.reportProg(r.content)) : "") + "</div>";
     }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucun rapport publié.</p>';
     return h + "</div>";
   }
@@ -730,17 +827,26 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
   }
   function viewCalendar() {
     var y = ui.calY, m = ui.calM, from = DAQ.ymd(new Date(Date.UTC(y, m, 1))), to = DAQ.ymd(new Date(Date.UTC(y, m + 1, 0))), items = [];
+    var legend = [];
     function add(o, label, title, extra) {
+      var col = colorOf(o);
+      legend.push('<span><i style="background:' + col + '"></i>' + esc(label) + "</span>");
       DAQ.occurrences(o, from, to).forEach(function (x) {
         var dt = DAQ.instant(x.date, x.time);
-        items.push({ dt: dt, label: DAQ.localTime(dt) + " " + label, title: title + " · " + times3(dt, tzsOf(o)), cls: calCls(x, dt) });
+        items.push({ dt: dt, time: DAQ.localTime(dt), name: label, color: col, label: DAQ.localTime(dt) + " " + label, title: title + " · " + times3(dt, tzsOf(o)), cls: calCls(x, dt) });
       });
     }
     data.students.filter(function (s) { return !s.graduated && !(s.groupId && grp(s.groupId)); }).forEach(function (s) { add(s, firstName(s.name), s.name + " (" + s.code + ")"); });
     data.groups.filter(function (g) { return members(g).length; }).forEach(function (g) { add(g, g.name, gLabel(g.name), "group"); });
     return '<div class="cal-bar"><button class="btn ghost small" data-act="calPrev" aria-label="Mois précédent">←</button><h3>' + DAQ.monthTitle(y, m) + '</h3><button class="btn ghost small" data-act="calNext" aria-label="Mois suivant">→</button></div>' +
       DAQ.monthGrid(y, m, items) +
-      '<div class="legend"><span><i style="background:#2E7D4F"></i>Terminé</span><span><i style="background:#6E3B55"></i>À venir</span><span><i style="background:#C0392B"></i>Annulé</span><span><i style="background:#fff;border:1px solid #6E3B55"></i>Déplacé (nouvelle date)</span></div>';
+      (legend.length ? '<div class="cal-legend-names">' + legend.join("") + "</div>" : "") +
+      '<div class="legend"><span><i style="background:#2E7D4F"></i>Terminé ✓</span><span><i style="background:#C0392B"></i>Annulé</span><span><i style="background:#fff;border:2px solid #6E3B55"></i>Déplacé (nouvelle date)</span><span>À venir : la couleur de l’élève</span></div>';
+  }
+  var PALETTE = ["#2F6FB5", "#6E3B55", "#2B2B2B", "#D9822B", "#7B4FB3", "#1F7A7A", "#C2185B", "#8D6E3F", "#1E3A5F", "#5B8C2A"];
+  function colorOf(o) { // couleur fixe par élève / groupe, selon l'ordre d'arrivée
+    var list = data.students.filter(function (s) { return !s.groupId || !grp(s.groupId); }).map(function (s) { return s.id; }).concat(data.groups.map(function (g) { return g.id; }));
+    var i = list.indexOf(o.id); return PALETTE[(i < 0 ? 0 : i) % PALETTE.length];
   }
 
   /* ---------- Supports de cours ---------- */
@@ -980,7 +1086,8 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
         }, "Document publié.");
       case "addReport":
         return run(async function () {
-          var row = await SB.insert("reports", { student_id: o.code ? o.id : null, group_id: o.code ? null : o.id, date: v.date, content: v.content, suggestions: v.suggestions || null });
+          var rep = buildReport(f, v);
+          var row = await SB.insert("reports", { student_id: o.code ? o.id : null, group_id: o.code ? null : o.id, date: v.date, content: rep.content, suggestions: rep.suggestions });
           o.reports.push(mapReport(row));
         }, "Rapport publié.");
     }

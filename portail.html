@@ -62,8 +62,10 @@ textarea{resize:vertical}
 .cal-cell.has{background:#FDF6F1}
 .cal-cell.today{border-color:#E3A07A;box-shadow:inset 0 0 0 1px #E3A07A}
 .cal-num{font-size:13px;color:#5E4E56}
-.chip{display:block;font-size:12px;line-height:1.3;padding:3px 6px;border-radius:5px;background:#6E3B55;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip{display:block;font-size:12px;line-height:1.3;padding:3px 6px;border-radius:5px;background:#6E3B55;color:#fff;overflow:hidden;white-space:normal;word-break:break-word}
+.chip b{font-weight:600}
 .chip.done{background:#2E7D4F;color:#fff}
+.chip.done b::after{content:" ✓"}
 .chip.cancelled{background:#C0392B;color:#fff;text-decoration:line-through}
 .chip.moved{background:#F3F3F3;color:#999;text-decoration:line-through}
 .chip.rescheduled{background:#fff;color:#6E3B55;box-shadow:inset 0 0 0 1px #6E3B55}
@@ -86,6 +88,39 @@ textarea{resize:vertical}
 .hidden{display:none !important}
 @media (max-width:640px){.cal-cell{min-height:64px;padding:4px}.chip{font-size:10px;padding:2px 4px}.wrap{padding:28px 16px 64px}}
 @media (prefers-reduced-motion:reduce){*{transition:none !important}}
+
+.rp-date{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#8A7A82;margin-bottom:2px}
+.rp-list{list-style:none;padding:0;margin:6px 0 10px;display:grid;gap:4px}
+.rp-list li{padding-left:24px;position:relative}
+.rp-list li::before{content:"✓";position:absolute;left:0;color:#2E7D4F;font-weight:600}
+.rp-h{margin:10px 0 2px;font-weight:500;color:#6E3B55}
+.ck{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.ck label{display:flex;gap:6px;align-items:center;font-weight:400;border:1px solid #EED3C3;border-radius:999px;padding:6px 12px;cursor:pointer;background:#fff}
+.ck label:has(input:checked){background:#6E3B55;color:#fff;border-color:#6E3B55}
+.ck input{width:15px;height:15px;accent-color:#E3A07A}
+.cal-legend-names{display:flex;flex-wrap:wrap;gap:10px 16px;margin-top:10px;font-size:13px}
+.cal-legend-names i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.rp-note{margin:8px 0;padding:10px 14px;background:#FDF6F1;border-radius:8px;font-style:italic}
+.rp-letters-box{margin:10px 0}
+.rp-letters{display:flex;flex-wrap:wrap;gap:8px;direction:rtl}
+.rp-letters span{font-family:Amiri,serif;font-size:30px;line-height:1;min-width:48px;height:52px;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;background:#FBE3D3;color:#6E3B55;padding:0 8px}
+.prog{margin-top:14px;padding:14px 16px;border:1px solid #F6E3D7;border-radius:10px;background:#fff}
+.prog-top{display:flex;justify-content:space-between;gap:10px;font-size:14px;margin-bottom:8px;color:#4A3A42}
+.prog-top b{color:#6E3B55;font-weight:500}
+.prog-bar{height:12px;border-radius:999px;background:#F6E3D7;overflow:hidden}
+.prog-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#E3A07A,#6E3B55);transition:width .6s ease}
+.ck-letters{direction:rtl}
+.ck-letters label{font-family:Amiri,serif;font-size:24px;padding:4px 12px;min-width:44px;justify-content:center}
+.ck-letters input{display:none}
+.rp-tools{display:flex;gap:8px;justify-content:flex-end;margin-bottom:12px}
+.rp-fold summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0}
+.rp-fold summary::-webkit-details-marker{display:none}
+.rp-fold summary>span{display:flex;flex-direction:column}
+.rp-title{font-family:"Cormorant Garamond",serif;font-size:26px;color:#6E3B55;line-height:1.1}
+.rp-sub{font-size:14px;color:#8A7A82;margin-top:2px}
+.rp-chev{width:12px;height:12px;border-right:2px solid #6E3B55;border-bottom:2px solid #6E3B55;transform:rotate(45deg);transition:transform .25s ease;flex:0 0 auto;margin-right:6px}
+.rp-fold[open] .rp-chev{transform:rotate(-135deg)}
+.rp-fold[open] summary{margin-bottom:8px}
 
 </style>
 </head>
@@ -187,10 +222,34 @@ var DAQ = (function () {
     for (var dnum = 1; dnum <= days; dnum++) {
       var k = year + "-" + pad(month + 1) + "-" + pad(dnum), list = (byDay[k] || []).sort(function (a, b) { return a.dt - b.dt; });
       h += '<div class="cal-cell' + (k === todayK ? " today" : "") + (list.length ? " has" : "") + '"><span class="cal-num">' + dnum + "</span>";
-      list.forEach(function (it) { h += '<span class="chip ' + (it.cls || "") + '" title="' + esc(it.title || it.label) + '">' + esc(it.label) + "</span>"; });
+      list.forEach(function (it) {
+        var st = it.color ? (it.cls === "rescheduled" ? ' style="color:' + it.color + ';box-shadow:inset 0 0 0 2px ' + it.color + '"' : it.cls ? "" : ' style="background:' + it.color + '"') : "";
+        h += '<span class="chip ' + (it.cls || "") + '"' + st + ' title="' + esc(it.title || it.label) + '">' + (it.time ? "<b>" + esc(it.time) + "</b> " + esc(it.name) : esc(it.label)) + "</span>";
+      });
       h += "</div>";
     }
     return h + "</div>";
+  }
+  // Rapport : lignes « # titre », « ✓ point », « @lettres: … », « @prog: n », texte libre
+  var TOTAL_LECONS = 17;
+  function reportProg(txt) { var m = /@prog:\s*(\d+)/.exec(String(txt || "")); return m ? +m[1] : null; }
+  function progressBar(n) {
+    var pct = Math.max(0, Math.min(100, Math.round(n / TOTAL_LECONS * 100)));
+    return '<div class="prog"><div class="prog-top"><span>Ta progression dans la Qāʿida Nūrāniyya</span><b>' + n + " / " + TOTAL_LECONS + ' leçons</b></div><div class="prog-bar"><i style="width:' + pct + '%"></i></div></div>';
+  }
+  function reportHtml(txt, withProg) {
+    var lines = String(txt || "").split("\n"), out = "", list = [], letters = "", prog = null;
+    function flush() { if (list.length) { out += '<ul class="rp-list">' + list.join("") + "</ul>"; list = []; } }
+    lines.forEach(function (l) {
+      var t = l.trim(); if (!t) return;
+      if (/^@lettres:/.test(t)) { var ls = t.replace(/^@lettres:\s*/, "").split(/\s+/).filter(Boolean); if (ls.length) letters = '<div class="rp-letters-box"><p class="rp-h">Lettres à retravailler</p><div class="rp-letters">' + ls.map(function (x) { return '<span lang="ar">' + esc(x) + "</span>"; }).join("") + "</div></div>"; return; }
+      if (/^@prog:/.test(t)) { prog = reportProg(t); return; }
+      if (/^✓/.test(t)) list.push("<li>" + esc(t.replace(/^✓\s*/, "")) + "</li>");
+      else if (/^#/.test(t)) { flush(); out += '<p class="rp-h">' + esc(t.replace(/^#\s*/, "")) + "</p>"; }
+      else { flush(); out += '<p class="rp-note">' + esc(t) + "</p>"; }
+    });
+    flush();
+    return out + letters + (withProg && prog !== null ? progressBar(prog) : "");
   }
   function monthTitle(y, m) { var s = MOIS[m] + " " + y; return s.charAt(0).toUpperCase() + s.slice(1); }
 
@@ -264,7 +323,7 @@ var DAQ = (function () {
     JOURS: JOURS, esc: esc, nl2br: nl2br, uid: uid, pad: pad, ymd: ymd, parseYmd: parseYmd, instant: instant,
     localTime: localTime, localDateLong: localDateLong, dayLabel: dayLabel, localYmd: localYmd, bamakoLabel: bamakoLabel,
     fromLocalInputs: fromLocalInputs, toLocalInputs: toLocalInputs, sameTz: sameTz,
-    occurrences: occurrences, upcoming: upcoming, monthGrid: monthGrid, monthTitle: monthTitle,
+    occurrences: occurrences, upcoming: upcoming, monthGrid: monthGrid, monthTitle: monthTitle, reportHtml: reportHtml, reportProg: reportProg, progressBar: progressBar, TOTAL_LECONS: TOTAL_LECONS,
     pack: pack, unpack: unpack, encodePlain: encodePlain, decodePlain: decodePlain, sha: sha
   };
 })();
@@ -418,9 +477,9 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
   /* ---------- Espace ---------- */
   function render() {
     topActions.innerHTML = '<button class="btn ghost small" data-act="logout">Se déconnecter</button>';
-    var h = '<div class="wrap"><div style="margin-bottom:28px"><h1 style="font-size:46px">Assalamu alaykum ' + esc(firstName(st.name)) + "</h1>" +
+    var h = '<div class="wrap"><div style="margin-bottom:28px"><h1 style="font-size:46px">Assalāmu ʿalaykum ' + esc(firstName(st.name)) + "</h1>" +
       '<p class="muted" style="margin:6px 0 0">Code <span class="code">' + esc(st.code) + "</span> · " + (st.groupName ? esc(gLabel(st.groupName)) : "Cours individuel") + "</p></div>";
-    if (st.graduated) h += '<div class="card soft" style="text-align:center;margin-bottom:28px"><span lang="ar" dir="rtl" style="font-family:Amiri,serif;font-size:30px;color:#6E3B55">مبارك</span><h2 style="font-size:32px;margin-top:6px">Félicitations, tu as terminé ton parcours !</h2><p class="muted">Qu’Allah fasse du Quran le printemps de ton cœur.</p></div>';
+    if (st.graduated) h += '<div class="card soft" style="text-align:center;margin-bottom:28px"><span lang="ar" dir="rtl" style="font-family:Amiri,serif;font-size:30px;color:#6E3B55">مبارك</span><h2 style="font-size:32px;margin-top:6px">Félicitations, tu as terminé ton parcours !</h2><p class="muted">Qu’Allah fasse du Qurʾān le printemps de ton cœur.</p></div>';
     h += zoomCard();
     var tabs = [["cal", "Mon calendrier"], ["reports", "Rapports & suggestions"], ["mat", "Supports de cours"], ["req", "Annuler / déplacer"]];
     h += '<nav class="tabs">' + tabs.map(function (t) { return '<button data-act="tab" data-v="' + t[0] + '" class="' + (ui.tab === t[0] ? "on" : "") + '">' + t[1] + "</button>"; }).join("") + "</nav>";
@@ -458,20 +517,10 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
       var c = o.status === "cancelled" ? "cancelled" : o.status === "moved" ? "moved" : dt.getTime() + (o.duration || 30) * 60000 < Date.now() ? "done" : o.status === "rescheduled" ? "rescheduled" : "";
       return { dt: dt, label: DAQ.localTime(dt), title: (o.duration || 30) + " min", cls: c };
     });
-    var up = st.graduated ? [] : DAQ.upcoming(st, 8);
     var h = proposalsCard() + '<div class="cal-bar"><button class="btn ghost small" data-act="calPrev" aria-label="Mois précédent">←</button><h3>' + DAQ.monthTitle(y, m) + '</h3><button class="btn ghost small" data-act="calNext" aria-label="Mois suivant">→</button></div>' +
       DAQ.monthGrid(y, m, items) +
       '<div class="legend"><span><i style="background:#2E7D4F"></i>Terminé</span><span><i style="background:#6E3B55"></i>À venir</span><span><i style="background:#C0392B"></i>Annulé</span><span><i style="background:#fff;border:1px solid #6E3B55"></i>Déplacé (nouvelle date)</span></div>';
-    h += '<div class="card" style="margin-top:32px"><h2 style="font-size:30px;margin-bottom:8px">Mes prochains cours' + (st.groupName ? " (groupe)" : "") + "</h2>";
-    h += up.length ? '<div class="list">' + up.map(function (o) {
-      var t = esc(occLabel(o)) + ' <span class="muted">· ' + (o.duration || 30) + " min</span>";
-      if (o.status === "cancelled") t = '<span class="strike">' + esc(occLabel(o)) + '</span> <span class="badge grey">Annulé</span>';
-      if (o.status === "moved") t = '<span class="strike">' + esc(occLabel(o)) + '</span> <span class="badge grey">Déplacé</span>';
-      if (o.status === "rescheduled") t += ' <span class="badge">Nouvelle date</span>';
-      if (o.status === "extra") t += ' <span class="badge">Séance en plus</span>';
-      return '<div class="item"><span>' + t + "</span></div>";
-    }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucun cours prévu pour le moment.</p>';
-    return h + "</div>";
+    return h;
   }
   function proposalsCard() {
     var props = (st.requests || []).filter(function (r) { return r.type === "propose" && r.status === "pending"; });
@@ -485,9 +534,14 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
   function viewReports() {
     var reps = (st.reports || []).slice().sort(function (a, b) { return b.date.localeCompare(a.date); });
     if (!reps.length) return '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Pas encore de rapport.</p><p class="muted">Après chaque cours, ton enseignante y ajoutera ce que vous avez vu et ses suggestions.</p></div>';
-    return '<div class="card">' + reps.map(function (r) {
-      return '<div class="report"><h4>' + esc(cap(DAQ.dayLabel(r.date))) + (st.groupName ? ' <span class="badge ' + (r.scope === "group" ? "grey" : "") + '" style="font-family:Jost,sans-serif;vertical-align:middle">' + (r.scope === "group" ? "Groupe" : "Pour toi") + "</span>" : "") + "</h4><p>" + DAQ.nl2br(r.content) + "</p>" +
-        (r.suggestions ? '<div class="sugg"><b>Suggestions</b>' + DAQ.nl2br(r.suggestions) + "</div>" : "") + "</div>";
+    var asc = reps.slice().sort(function (a, b) { return a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)); });
+    return '<div class="rp-tools"><button class="btn ghost small" data-act="rpAll" data-v="1">Tout ouvrir</button><button class="btn ghost small" data-act="rpAll" data-v="0">Tout fermer</button></div>' +
+      '<div class="card">' + reps.map(function (r, i) {
+      var n = asc.indexOf(r) + 1, lesson = (/^#\s*(Leçon[^\n]*|Lecture du muṣḥaf[^\n]*)/m.exec(r.content || "") || [])[1] || "";
+      return '<details class="report rp-fold"' + (i === 0 ? " open" : "") + '><summary><span><span class="rp-date">' + esc(cap(DAQ.dayLabel(r.date))) + '</span><span class="rp-title">Rapport ' + n + "</span>" + (lesson ? '<span class="rp-sub">' + esc(lesson) + "</span>" : "") + '</span><i class="rp-chev" aria-hidden="true"></i></summary>' +
+        (st.groupName ? '<p style="margin:0 0 6px"><span class="badge">' + (r.scope === "group" ? "Groupe" : "Pour toi") + "</span></p>" : "") +
+        DAQ.reportHtml(lesson ? String(r.content).replace(/^#\s*(Leçon|Lecture du muṣḥaf)[^\n]*\n?/m, "") : r.content) +
+        (r.suggestions ? '<div class="sugg"><b>À faire avant le prochain cours</b>' + DAQ.reportHtml(r.suggestions) + "</div>" : "") + (DAQ.reportProg(r.content) !== null ? DAQ.progressBar(DAQ.reportProg(r.content)) : "") + "</details>";
     }).join("") + "</div>";
   }
   function viewReq() {
@@ -527,6 +581,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     ev.preventDefault();
     if (a === "mode") { ui.mode = ui.mode === "activate" ? "login" : "activate"; return renderLogin(); }
     if (a === "retry") return load();
+    if (a === "rpAll") { var op = el.getAttribute("data-v") === "1"; document.querySelectorAll("details.rp-fold").forEach(function (d) { d.open = op; }); return; }
     if (a === "answer") {
       el.disabled = true;
       SB.rpc("student_answer", { p_token: token(), p_id: el.getAttribute("data-id"), p_accept: el.getAttribute("data-v") === "1" })
