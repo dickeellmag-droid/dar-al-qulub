@@ -608,7 +608,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     var d = st.diploma;
     if (!d || !d.url) return '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Ton diplôme sera bientôt disponible, in shaa الله.</p></div>';
     return '<div class="card" style="text-align:center"><canvas id="dip-cv" style="max-width:100%;height:auto;border-radius:6px;box-shadow:0 2px 14px rgba(110,59,85,.12)"></canvas>' +
-      '<div class="occ-actions" style="justify-content:center;margin-top:18px"><button class="btn" data-act="dipPdf">Télécharger mon diplôme (PDF)</button></div></div>';
+      '<div class="occ-actions" style="justify-content:center;margin-top:18px"><button class="btn" data-act="dipPdf">Télécharger en PDF</button><button class="btn ghost" data-act="dipPng">Télécharger en image</button></div></div>';
   }
   function dipDate() { return st.graduatedAt ? "Le " + new Date(st.graduatedAt + "T12:00:00Z").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : ""; }
   function drawDip() { var cv = document.getElementById("dip-cv"); if (cv && st.diploma) DAQ.drawDiploma(cv, st.diploma, st.name, dipDate()).catch(function () {}); }
