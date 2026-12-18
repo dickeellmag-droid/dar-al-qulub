@@ -121,6 +121,13 @@ textarea{resize:vertical}
 .rp-chev{width:12px;height:12px;border-right:2px solid #6E3B55;border-bottom:2px solid #6E3B55;transform:rotate(45deg);transition:transform .25s ease;flex:0 0 auto;margin-right:6px}
 .rp-fold[open] .rp-chev{transform:rotate(-135deg)}
 .rp-fold[open] summary{margin-bottom:8px}
+.chip[data-act]{cursor:pointer;transition:transform .15s ease}
+.chip[data-act]:hover{transform:translateY(-1px)}
+.chip.sel{outline:2px solid #E3A07A;outline-offset:1px}
+.occ-panel{margin-top:18px;border:1px solid #6E3B55;border-radius:12px;padding:18px 20px;background:#fff}
+.occ-panel h3{font-family:"Cormorant Garamond",serif;font-size:26px;margin:0 0 4px;color:#6E3B55}
+.occ-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.row.al-end{align-items:flex-end}
 
 </style>
 </head>
@@ -224,7 +231,8 @@ var DAQ = (function () {
       h += '<div class="cal-cell' + (k === todayK ? " today" : "") + (list.length ? " has" : "") + '"><span class="cal-num">' + dnum + "</span>";
       list.forEach(function (it) {
         var st = it.color ? (it.cls === "rescheduled" ? ' style="color:' + it.color + ';box-shadow:inset 0 0 0 2px ' + it.color + '"' : it.cls ? "" : ' style="background:' + it.color + '"') : "";
-        h += '<span class="chip ' + (it.cls || "") + '"' + st + ' title="' + esc(it.title || it.label) + '">' + (it.time ? "<b>" + esc(it.time) + "</b> " + esc(it.name) : esc(it.label)) + "</span>";
+        var at = it.k ? ' role="button" tabindex="0" data-act="occSel" data-k="' + esc(it.k) + '"' + (it.o ? ' data-o="' + esc(it.o) + '"' : "") : "";
+        h += '<span class="chip ' + (it.cls || "") + (it.sel ? " sel" : "") + '"' + st + at + ' title="' + esc(it.title || it.label) + '">' + (it.time ? "<b>" + esc(it.time) + "</b> " + esc(it.name) : esc(it.label)) + "</span>";
       });
       h += "</div>";
     }
@@ -481,7 +489,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
       '<p class="muted" style="margin:6px 0 0">Code <span class="code">' + esc(st.code) + "</span> · " + (st.groupName ? esc(gLabel(st.groupName)) : "Cours individuel") + "</p></div>";
     if (st.graduated) h += '<div class="card soft" style="text-align:center;margin-bottom:28px"><span lang="ar" dir="rtl" style="font-family:Amiri,serif;font-size:30px;color:#6E3B55">مبارك</span><h2 style="font-size:32px;margin-top:6px">Félicitations, tu as terminé ton parcours !</h2><p class="muted">Qu’Allah fasse du Qurʾān le printemps de ton cœur.</p></div>';
     h += zoomCard();
-    var tabs = [["cal", "Mon calendrier"], ["reports", "Rapports & suggestions"], ["mat", "Supports de cours"], ["req", "Annuler / déplacer"]];
+    var tabs = [["cal", "Mon calendrier"], ["reports", "Rapports & suggestions"], ["mat", "Supports de cours"], ["req", "Mes demandes"]];
     h += '<nav class="tabs">' + tabs.map(function (t) { return '<button data-act="tab" data-v="' + t[0] + '" class="' + (ui.tab === t[0] ? "on" : "") + '">' + t[1] + "</button>"; }).join("") + "</nav>";
     h += ui.tab === "cal" ? viewCal() : ui.tab === "reports" ? viewReports() : ui.tab === "mat" ? viewMaterials() : viewReq();
     app.innerHTML = h + "</div>";
@@ -515,12 +523,36 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     var items = DAQ.occurrences(st, from, to).map(function (o) {
       var dt = DAQ.instant(o.date, o.time);
       var c = o.status === "cancelled" ? "cancelled" : o.status === "moved" ? "moved" : dt.getTime() + (o.duration || 30) * 60000 < Date.now() ? "done" : o.status === "rescheduled" ? "rescheduled" : "";
-      return { dt: dt, label: DAQ.localTime(dt), title: (o.duration || 30) + " min", cls: c };
+      var k = o.date + "T" + o.time;
+      return { dt: dt, label: DAQ.localTime(dt), title: (o.duration || 30) + " min", cls: c, k: k, sel: ui.occSel === k };
     });
     var h = proposalsCard() + '<div class="cal-bar"><button class="btn ghost small" data-act="calPrev" aria-label="Mois précédent">←</button><h3>' + DAQ.monthTitle(y, m) + '</h3><button class="btn ghost small" data-act="calNext" aria-label="Mois suivant">→</button></div>' +
-      DAQ.monthGrid(y, m, items) +
+      DAQ.monthGrid(y, m, items) + occPanel(from, to) +
       '<div class="legend"><span><i style="background:#2E7D4F"></i>Terminé</span><span><i style="background:#6E3B55"></i>À venir</span><span><i style="background:#C0392B"></i>Annulé</span><span><i style="background:#fff;border:1px solid #6E3B55"></i>Déplacé (nouvelle date)</span></div>';
     return h;
+  }
+  function occPanel(from, to) {
+    if (!ui.occSel) return st.graduated ? "" : '<p class="muted" style="margin:14px 0 0;font-size:14px">Clique sur un cours pour l’annuler ou le déplacer.</p>';
+    var o = DAQ.occurrences(st, from, to).filter(function (z) { return z.date + "T" + z.time === ui.occSel; })[0];
+    if (!o) return "";
+    var dt = DAQ.instant(o.date, o.time), past = dt.getTime() + (o.duration || 30) * 60000 < Date.now();
+    var pend = (st.requests || []).filter(function (q) { return q.status === "pending" && q.date + "T" + q.time === ui.occSel; })[0];
+    var h = '<div class="occ-panel"><div class="row" style="align-items:center"><h3 style="flex:1 1 auto">' + esc(cap(occLabel(o))) + '</h3><div style="flex:0 0 auto"><button class="btn ghost small" data-act="occClose" aria-label="Fermer">✕</button></div></div>';
+    if (ui.reqOk) return h + '<p class="ok-msg" style="margin:0">' + esc(ui.reqOk) + "</p></div>";
+    if (o.status === "cancelled") return h + '<p style="margin:0"><span class="badge red">Cours annulé</span></p></div>';
+    if (o.status === "moved") return h + '<p style="margin:0"><span class="badge">Ce cours a été déplacé à une autre date</span></p></div>';
+    if (past) return h + '<p style="margin:0"><span class="badge green">Cours terminé ✓</span></p></div>';
+    if (st.graduated) return h + "</div>";
+    if (pend) return h + '<p style="margin:0"><span class="badge">' + (pend.type === "propose" ? "Ton enseignante propose un nouvel horaire : réponds en haut de la page" : "Demande envoyée : en attente de réponse") + "</span></p></div>";
+    h += '<p class="muted" style="margin:0">' + (o.duration || 30) + " min · Ton calendrier sera mis à jour une fois ta demande approuvée.</p>";
+    h += '<div class="occ-actions"><button class="btn' + (ui.occType === "cancel" ? "" : " ghost") + ' small" data-act="occType" data-v="cancel">Annuler ce cours</button><button class="btn' + (ui.occType === "move" ? "" : " ghost") + ' small" data-act="occType" data-v="move">Le déplacer</button></div>';
+    if (ui.occType) {
+      h += '<form class="stack" data-form="request" style="margin-top:14px"><input type="hidden" name="occ" value="' + esc(ui.occSel) + '"><input type="hidden" name="type" value="' + ui.occType + '">' +
+        (ui.occType === "move" ? '<div class="row al-end"><div><label for="rq-date">Nouvelle date</label><input id="rq-date" name="date" type="date" required></div><div><label for="rq-time">Heure</label><input id="rq-time" name="time" type="time" required></div></div>' : "") +
+        '<div><label for="rq-reason">Raison (facultatif)</label><input id="rq-reason" name="reason"></div>' +
+        '<div><button class="btn" type="submit" id="rq-btn">' + (ui.occType === "move" ? "Envoyer ma demande de déplacement" : "Envoyer ma demande d’annulation") + '</button></div><p class="err" id="rq-err"></p></form>';
+    }
+    return h + "</div>";
   }
   function proposalsCard() {
     var props = (st.requests || []).filter(function (r) { return r.type === "propose" && r.status === "pending"; });
@@ -545,21 +577,10 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     }).join("") + "</div>";
   }
   function viewReq() {
-    if (st.graduated) return '<p class="muted">Ton parcours est terminé, il n’y a plus de cours à modifier.</p>';
-    var up = DAQ.upcoming(st, 16).filter(function (o) { return o.status !== "cancelled" && o.status !== "moved"; });
-    var h = '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Demander une annulation ou un déplacement</h2>' +
-      '<p class="muted" style="margin:0">Ton calendrier sera mis à jour une fois ta demande approuvée.' + (st.groupName ? " Pour un cours de groupe, elle décide pour tout le groupe." : "") + "</p>";
-    if (!up.length) return h + '<p class="muted">Aucun cours à venir.</p></div>';
-    h += '<form class="stack" data-form="request">' +
-      '<div><label for="rq-occ">Quel cours ?</label><select id="rq-occ" name="occ" required>' + up.map(function (o) { return '<option value="' + o.date + "T" + o.time + '">' + esc(occLabel(o)) + "</option>"; }).join("") + "</select></div>" +
-      '<fieldset style="border:none;padding:0;margin:0" class="stack"><legend style="font-size:14px;font-weight:500;margin-bottom:8px">Je souhaite</legend>' +
-      '<label style="display:flex;gap:10px;align-items:center;font-weight:400"><input type="radio" name="type" value="cancel" checked style="width:18px;height:18px" data-act="typeToggle"> Annuler ce cours</label>' +
-      '<label style="display:flex;gap:10px;align-items:center;font-weight:400"><input type="radio" name="type" value="move" style="width:18px;height:18px" data-act="typeToggle"> Le déplacer</label></fieldset>' +
-      '<div class="row hidden" id="moveFields"><div><label for="rq-date">Nouvelle date proposée</label><input id="rq-date" name="date" type="date"></div><div><label for="rq-time">Heure proposée</label><input id="rq-time" name="time" type="time"></div></div>' +
-      '<div><label for="rq-reason">Raison (facultatif)</label><textarea id="rq-reason" name="reason" rows="3"></textarea></div>' +
-      '<div><button class="btn" type="submit" id="rq-btn">Envoyer ma demande</button></div><p class="ok-msg" id="rq-ok">' + esc(ui.reqOk) + '</p><p class="err" id="rq-err"></p></form></div>';
+    var h = "";
     var reqs = st.requests || [];
-    if (reqs.length) h += '<div class="card"><h2 style="font-size:28px;margin-bottom:8px">Mes demandes</h2><div class="list">' + reqs.map(function (r) {
+    if (!reqs.length) return '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucune demande pour le moment.</p><p class="muted">Pour annuler ou déplacer un cours, clique dessus dans ton calendrier.</p></div>';
+    h += '<div class="card"><h2 style="font-size:28px;margin-bottom:8px">Mes demandes</h2><div class="list">' + reqs.map(function (r) {
       var dt = DAQ.instant(r.date, r.time), txt = (r.type === "cancel" ? "Annuler le cours du " : r.type === "propose" ? "Proposition de ton enseignante : déplacer le cours du " : "Déplacer le cours du ") + DAQ.localDateLong(dt) + " à " + DAQ.localTime(dt);
       if ((r.type === "move" || r.type === "propose") && r.newDate) { var nd = DAQ.instant(r.newDate, r.newTime); txt += " au " + DAQ.localDateLong(nd) + " à " + DAQ.localTime(nd); }
       var b = r.status === "approved" ? '<span class="badge green">' + (r.type === "propose" ? "Acceptée" : "Approuvée") + '</span>' : r.status === "refused" ? '<span class="badge grey">Refusée</span>' : '<span class="badge">' + (r.type === "propose" ? "À toi de répondre" : "En attente") + '</span>';
@@ -588,6 +609,9 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
         .then(function () { return load(); }).catch(function () { el.disabled = false; alert("Impossible pour le moment. Réessaie."); });
       return;
     }
+    if (a === "occSel") { ui.occSel = el.getAttribute("data-k"); ui.occType = null; ui.reqOk = ""; return render(); }
+    if (a === "occClose") { ui.occSel = null; ui.occType = null; ui.reqOk = ""; return render(); }
+    if (a === "occType") { ui.occType = el.getAttribute("data-v"); return render(); }
     if (a === "logout") { var t = token(); setToken(null); st = null; SB.rpc("student_logout", { p_token: t }).catch(function () {}); ui.mode = "login"; return renderLogin(); }
     if (a === "tab") { ui.tab = el.getAttribute("data-v"); ui.reqOk = ""; }
     if (a === "calPrev") { ui.calM--; if (ui.calM < 0) { ui.calM = 11; ui.calY--; } }
@@ -621,7 +645,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
         ui.reqOk = "Ta demande a bien été envoyée. Tu verras la réponse ici, in shaa الله.";
         await load();
       } catch (e) {
-        btn.disabled = false; btn.textContent = "Envoyer ma demande";
+        btn.disabled = false; btn.textContent = "Réessayer";
         document.getElementById("rq-err").textContent = "L’envoi n’a pas fonctionné. Vérifie ta connexion et réessaie.";
       }
     }

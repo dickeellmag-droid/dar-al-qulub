@@ -121,6 +121,13 @@ textarea{resize:vertical}
 .rp-chev{width:12px;height:12px;border-right:2px solid #6E3B55;border-bottom:2px solid #6E3B55;transform:rotate(45deg);transition:transform .25s ease;flex:0 0 auto;margin-right:6px}
 .rp-fold[open] .rp-chev{transform:rotate(-135deg)}
 .rp-fold[open] summary{margin-bottom:8px}
+.chip[data-act]{cursor:pointer;transition:transform .15s ease}
+.chip[data-act]:hover{transform:translateY(-1px)}
+.chip.sel{outline:2px solid #E3A07A;outline-offset:1px}
+.occ-panel{margin-top:18px;border:1px solid #6E3B55;border-radius:12px;padding:18px 20px;background:#fff}
+.occ-panel h3{font-family:"Cormorant Garamond",serif;font-size:26px;margin:0 0 4px;color:#6E3B55}
+.occ-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.row.al-end{align-items:flex-end}
 
 </style>
 </head>
@@ -224,7 +231,8 @@ var DAQ = (function () {
       h += '<div class="cal-cell' + (k === todayK ? " today" : "") + (list.length ? " has" : "") + '"><span class="cal-num">' + dnum + "</span>";
       list.forEach(function (it) {
         var st = it.color ? (it.cls === "rescheduled" ? ' style="color:' + it.color + ';box-shadow:inset 0 0 0 2px ' + it.color + '"' : it.cls ? "" : ' style="background:' + it.color + '"') : "";
-        h += '<span class="chip ' + (it.cls || "") + '"' + st + ' title="' + esc(it.title || it.label) + '">' + (it.time ? "<b>" + esc(it.time) + "</b> " + esc(it.name) : esc(it.label)) + "</span>";
+        var at = it.k ? ' role="button" tabindex="0" data-act="occSel" data-k="' + esc(it.k) + '"' + (it.o ? ' data-o="' + esc(it.o) + '"' : "") : "";
+        h += '<span class="chip ' + (it.cls || "") + (it.sel ? " sel" : "") + '"' + st + at + ' title="' + esc(it.title || it.label) + '">' + (it.time ? "<b>" + esc(it.time) + "</b> " + esc(it.name) : esc(it.label)) + "</span>";
       });
       h += "</div>";
     }
@@ -599,36 +607,40 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     h += o.schedule.length ? '<div class="list">' + o.schedule.map(function (s) {
       return '<div class="item"><span>' + esc(slotText(s, tzsOf(o))) + '</span><button class="btn danger small" data-act="delSlot" data-o="' + ref + '" data-id="' + s.id + '">Retirer</button></div>';
     }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucun horaire.</p>';
-    h += '<form class="row" data-form="addSlot" data-o="' + ref + '" style="align-items:flex-end"><div><label for="sl-day">Jour</label><select id="sl-day" name="day">' + J.map(function (j, i) { return '<option value="' + (i + 1) + '">' + j + "</option>"; }).join("") + "</select></div>" +
-      '<div><label for="sl-time">Heure (Eastern, ton heure)</label><input id="sl-time" name="time" type="time" required value="13:00" data-prev="sl-prev" data-tzs="' + esc(tzsOf(o).filter(Boolean).join(",")) + '"><div class="muted" id="sl-prev" style="font-size:13px;margin-top:4px">' + esc(preview("13:00", tzsOf(o))) + '</div></div>' +
+    h += '<form data-form="addSlot" data-o="' + ref + '"><div class="row al-end"><div><label for="sl-day">Jour</label><select id="sl-day" name="day">' + J.map(function (j, i) { return '<option value="' + (i + 1) + '">' + j + "</option>"; }).join("") + "</select></div>" +
+      '<div><label for="sl-time">Heure (Eastern)</label><input id="sl-time" name="time" type="time" required value="13:00" data-prev="sl-prev" data-tzs="' + esc(tzsOf(o).filter(Boolean).join(",")) + '"></div>' +
       '<div><label for="sl-dur">Durée</label><select id="sl-dur" name="duration"><option value="30" selected>30 min</option><option value="45">45 min</option><option value="60">1 h</option><option value="90">1 h 30</option><option value="120">2 h</option></select></div>' +
-      '<div style="flex:0 0 auto"><button class="btn" type="submit">Ajouter</button></div></form>' +
-      '</div>';
+      '<div style="flex:0 0 auto"><button class="btn" type="submit">Ajouter</button></div></div>' +
+      '<p class="muted" id="sl-prev" style="font-size:13px;margin:6px 0 0">' + esc(preview("13:00", tzsOf(o))) + "</p></form>" +
+      extraBlock(o) + "</div>";
     return h;
   }
-  function sessionsBlock(o) {
-    var ref = ownerRef(o), all = DAQ.upcoming(o, 12), up = ui.allSessions ? all : all.slice(0, 2);
-    var h = '<div class="card stack" style="margin-bottom:24px"><div class="row" style="align-items:center"><h2 style="font-size:30px;flex:1 1 auto">Prochaines séances</h2><div style="flex:0 0 auto"><button class="btn ghost small" data-act="extraOpen">+ Séance ponctuelle</button></div></div>';
-    if (ui.extraOpen) h += '<form class="row soft" data-form="addExtra" data-o="' + ref + '" style="align-items:flex-end;padding:16px;border-radius:8px"><div><label for="ex-date">Date</label><input id="ex-date" name="date" type="date" required></div><div><label for="ex-time">Heure (Eastern)</label><input id="ex-time" name="time" type="time" required value="13:00"></div><div style="flex:0 0 auto"><button class="btn" type="submit">Ajouter</button></div></form>';
-    h += up.length ? '<div class="list">' + up.map(function (x) {
-      var key = x.date + "T" + x.time, txt = esc(occText(x, tzsOf(o))), right;
-      if (x.status === "cancelled" || x.status === "moved") {
-        txt = '<span class="strike">' + txt + '</span> <span class="badge grey">' + (x.status === "cancelled" ? "Annulée" : "Déplacée") + "</span>";
-        right = '<button class="btn ghost small" data-act="restore" data-o="' + ref + '" data-k="' + key + '">Rétablir</button>';
-      } else {
-        if (x.status === "rescheduled") txt += ' <span class="badge">Nouvelle date</span>';
-        if (x.status === "extra") txt += ' <span class="badge">Ponctuelle</span>';
-        var pr = proposalFor(o, key);
-        if (pr) { var pnd = DAQ.instant(pr.newDate, pr.newTime); txt += ' <span class="badge">Proposé : ' + esc(dayEt(pnd) + " · " + times3(pnd, tzsOf(o))) + " (en attente)</span>"; }
-        right = pr ? '<button class="btn ghost small" data-act="delProposal" data-id="' + pr.id + '">Retirer la proposition</button>' : x.status === "ok" ? '<button class="btn ghost small" data-act="moveOpen" data-k="' + key + '">Déplacer</button> <button class="btn danger small" data-act="cancelOcc" data-o="' + ref + '" data-k="' + key + '">Annuler</button>'
-          : '<button class="btn danger small" data-act="' + (x.status === "extra" ? "delExtra" : "restoreMove") + '" data-o="' + ref + '" data-k="' + key + '" data-f="' + (x.fromDate ? x.fromDate + "T" + x.fromTime : "") + '">Retirer</button>';
-      }
-      var row = '<div class="item"><span>' + txt + '</span><span style="display:flex;gap:8px;flex-wrap:wrap">' + right + "</span></div>";
-      if (ui.moveKey === key) row += '<form class="row soft" data-form="moveOcc" data-o="' + ref + '" data-k="' + key + '" style="align-items:flex-end;padding:16px;border-radius:8px;margin-bottom:8px"><div><label for="mv-date">Nouvelle date</label><input id="mv-date" name="date" type="date" required value="' + mlToEt(x.date, x.time).date + '"></div><div><label for="mv-time">Heure (Eastern)</label><input id="mv-time" name="time" type="time" required value="' + mlToEt(x.date, x.time).time + '"></div><div style="flex:0 0 auto"><button class="btn" type="submit">' + (o.code ? "Proposer à " + esc(firstName(o.name)) : "Déplacer") + '</button></div></form>';
-      return row;
-    }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucune séance à venir.</p>';
-    if (all.length > 2) h += '<div><button class="btn ghost small" data-act="toggleSessions">' + (ui.allSessions ? "Voir moins" : "Voir les autres séances") + "</button></div>";
-    return h + "</div>";
+  function occRow(o, x) { // une séance : texte + boutons + formulaire de déplacement
+    var ref = ownerRef(o), key = x.date + "T" + x.time, txt = esc(occText(x, tzsOf(o))), right;
+    var past = DAQ.instant(x.date, x.time).getTime() + (x.duration || 30) * 60000 < Date.now();
+    if (x.status === "cancelled" || x.status === "moved") {
+      txt = '<span class="strike">' + txt + '</span> <span class="badge red">' + (x.status === "cancelled" ? "Annulée" : "Déplacée") + "</span>";
+      right = '<button class="btn ghost small" data-act="restore" data-o="' + ref + '" data-k="' + key + '">Rétablir</button>';
+    } else {
+      if (x.status === "rescheduled") txt += ' <span class="badge">Nouvelle date</span>';
+      if (x.status === "extra") txt += ' <span class="badge">Ponctuelle</span>';
+      if (past) txt += ' <span class="badge green">Terminée ✓</span>';
+      var pr = proposalFor(o, key);
+      if (pr) { var pnd = DAQ.instant(pr.newDate, pr.newTime); txt += ' <span class="badge">Proposé : ' + esc(dayEt(pnd) + " · " + times3(pnd, tzsOf(o))) + " (en attente)</span>"; }
+      right = past ? "" : pr ? '<button class="btn ghost small" data-act="delProposal" data-id="' + pr.id + '">Retirer la proposition</button>' : x.status === "ok" ? '<button class="btn small" data-act="moveOpen" data-k="' + key + '">Déplacer</button> <button class="btn danger small" data-act="cancelOcc" data-o="' + ref + '" data-k="' + key + '">Annuler</button>'
+        : '<button class="btn danger small" data-act="' + (x.status === "extra" ? "delExtra" : "restoreMove") + '" data-o="' + ref + '" data-k="' + key + '" data-f="' + (x.fromDate ? x.fromDate + "T" + x.fromTime : "") + '">Retirer</button>';
+    }
+    var h = "<p style=\"margin:0\">" + txt + '</p><div class="occ-actions">' + right + "</div>";
+    if (ui.moveKey === key) {
+      var et = mlToEt(x.date, x.time);
+      h += '<form class="row soft al-end" data-form="moveOcc" data-o="' + ref + '" data-k="' + key + '" style="padding:16px;border-radius:8px;margin-top:12px"><div><label for="mv-date">Nouvelle date</label><input id="mv-date" name="date" type="date" required value="' + et.date + '"></div><div><label for="mv-time">Heure (Eastern)</label><input id="mv-time" name="time" type="time" required value="' + et.time + '"></div><div style="flex:0 0 auto"><button class="btn" type="submit">' + (o.code ? "Proposer à " + esc(firstName(o.name)) : "Déplacer") + "</button></div></form>";
+    }
+    return h;
+  }
+  function extraBlock(o) {
+    var ref = ownerRef(o), h = '<div style="margin-top:14px"><button class="btn ghost small" data-act="extraOpen">+ Séance ponctuelle</button></div>';
+    if (ui.extraOpen) h += '<form class="row soft al-end" data-form="addExtra" data-o="' + ref + '" style="padding:16px;border-radius:8px;margin-top:10px"><div><label for="ex-date">Date</label><input id="ex-date" name="date" type="date" required></div><div><label for="ex-time">Heure (Eastern)</label><input id="ex-time" name="time" type="time" required value="13:00"></div><div style="flex:0 0 auto"><button class="btn" type="submit">Ajouter</button></div></form>';
+    return h;
   }
   var LESSONS = ["Leçon " + 1, "Leçon 2", "Leçon 3", "Leçon 4", "Leçon 5", "Leçon 6", "Leçon 7", "Leçon 8", "Leçon 9", "Leçon 10", "Leçon 11", "Leçon 12", "Leçon 13", "Leçon 14", "Leçon 15", "Leçon 16", "Leçon 17", "Lecture du muṣḥaf"];
   var WORKED = ["Révision de la leçon précédente", "Nouvelle leçon", "Makhārij (prononciation)", "Ḥarakāt", "Tanwīn", "Madd (allongements)", "Sukūn", "Shadda", "Lecture fluide", "Lecture dans le muṣḥaf"];
@@ -779,7 +791,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     if (ui.editOpen) h += '<form class="card stack" data-form="editStudent" style="margin-bottom:24px"><h2 style="font-size:28px">Modifier</h2>' + studentForm(st) +
       '<div class="row" style="flex:0 0 auto"><div style="flex:0 0 auto"><button class="btn" type="submit">Enregistrer</button></div><div style="flex:0 0 auto"><button class="btn ghost" type="button" data-act="editClose">Annuler</button></div><div style="flex:0 0 auto;margin-left:auto"><button class="btn danger" type="button" data-act="delStudent">Supprimer l’élève</button></div></div></form>';
     if (g) h += '<div class="card soft" style="margin-bottom:24px"><p style="margin:0">Calendrier du <b>' + esc(gLabel(g.name)) + '</b></p><p class="muted" style="margin:8px 0 0">' + esc(nextLabel(g)) + '</p><div style="margin-top:12px"><button class="btn ghost small" data-act="openG" data-id="' + g.id + '">Gérer le calendrier du groupe</button></div></div>';
-    else h += scheduleBlock(st) + sessionsBlock(st);
+    else h += scheduleBlock(st);
     h += requestsBlock(st);
     h += reportsBlock(st, "Rapports personnels", "");
     return h;
@@ -814,7 +826,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucune élève dans ce groupe.</p>';
     if (others.length) h += '<form class="row" data-form="addMember" style="align-items:flex-end"><div><label for="am-s">Ajouter une élève existante</label><select id="am-s" name="sid">' + others.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + " (" + esc(s.code) + ")</option>"; }).join("") + '</select></div><div style="flex:0 0 auto"><button class="btn ghost" type="submit">Ajouter</button></div></form>';
     h += '</div>';
-    h += scheduleBlock(g) + sessionsBlock(g) + reportsBlock(g, "Rapports du groupe", "");
+    h += scheduleBlock(g) + reportsBlock(g, "Rapports du groupe", "");
     return h;
   }
 
@@ -833,15 +845,24 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
       legend.push('<span><i style="background:' + col + '"></i>' + esc(label) + "</span>");
       DAQ.occurrences(o, from, to).forEach(function (x) {
         var dt = DAQ.instant(x.date, x.time);
-        items.push({ dt: dt, time: DAQ.localTime(dt), name: label, color: col, label: DAQ.localTime(dt) + " " + label, title: title + " · " + times3(dt, tzsOf(o)), cls: calCls(x, dt) });
+        var kk = x.date + "T" + x.time;
+        items.push({ dt: dt, time: DAQ.localTime(dt), name: label, color: col, o: ownerRef(o), k: kk, sel: ui.occSel && ui.occSel.o === ownerRef(o) && ui.occSel.k === kk, label: DAQ.localTime(dt) + " " + label, title: title + " · " + times3(dt, tzsOf(o)), cls: calCls(x, dt) });
       });
     }
     data.students.filter(function (s) { return !s.graduated && !(s.groupId && grp(s.groupId)); }).forEach(function (s) { add(s, firstName(s.name), s.name + " (" + s.code + ")"); });
     data.groups.filter(function (g) { return members(g).length; }).forEach(function (g) { add(g, g.name, gLabel(g.name), "group"); });
     return '<div class="cal-bar"><button class="btn ghost small" data-act="calPrev" aria-label="Mois précédent">←</button><h3>' + DAQ.monthTitle(y, m) + '</h3><button class="btn ghost small" data-act="calNext" aria-label="Mois suivant">→</button></div>' +
-      DAQ.monthGrid(y, m, items) +
+      DAQ.monthGrid(y, m, items) + occPanel(from, to) +
       (legend.length ? '<div class="cal-legend-names">' + legend.join("") + "</div>" : "") +
       '<div class="legend"><span><i style="background:#2E7D4F"></i>Terminé ✓</span><span><i style="background:#C0392B"></i>Annulé</span><span><i style="background:#fff;border:2px solid #6E3B55"></i>Déplacé (nouvelle date)</span><span>À venir : la couleur de l’élève</span></div>';
+  }
+  function refObj(ref) { var id = String(ref || "").slice(2); return ref && ref[0] === "s" ? data.students.filter(function (s) { return s.id === id; })[0] : data.groups.filter(function (g) { return g.id === id; })[0]; }
+  function occPanel(from, to) {
+    if (!ui.occSel) return '<p class="muted" style="margin:14px 0 0;font-size:14px">Clique sur un cours pour le déplacer ou l’annuler.</p>';
+    var o = refObj(ui.occSel.o); if (!o) return "";
+    var x = DAQ.occurrences(o, from, to).filter(function (z) { return z.date + "T" + z.time === ui.occSel.k; })[0];
+    if (!x) return "";
+    return '<div class="occ-panel"><div class="row" style="align-items:center"><h3 style="flex:1 1 auto">' + esc(o.code ? o.name : gLabel(o.name)) + '</h3><div style="flex:0 0 auto"><button class="btn ghost small" data-act="occClose" aria-label="Fermer">✕</button></div></div>' + occRow(o, x) + "</div>";
   }
   var PALETTE = ["#2F6FB5", "#6E3B55", "#2B2B2B", "#D9822B", "#7B4FB3", "#1F7A7A", "#C2185B", "#8D6E3F", "#1E3A5F", "#5B8C2A"];
   function colorOf(o) { // couleur fixe par élève / groupe, selon l'ordre d'arrivée
@@ -965,6 +986,8 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
       case "restoreMove": return run(async function () { var f = splitKey(el.getAttribute("data-f")); o.exceptions = o.exceptions.filter(function (e) { return !(e.type === "move" && e.date === f.date && e.time === f.time); }); await persistCal(o); });
       case "delExtra": return run(async function () { var x = splitKey(el.getAttribute("data-k")); o.exceptions = o.exceptions.filter(function (e) { return !(e.type === "extra" && e.date === x.date && e.time === x.time); }); await persistCal(o); });
       case "toggleSessions": ui.allSessions = !ui.allSessions; return render();
+      case "occSel": ui.occSel = { o: el.getAttribute("data-o"), k: el.getAttribute("data-k") }; ui.moveKey = null; return render();
+      case "occClose": ui.occSel = null; ui.moveKey = null; return render();
       case "delProposal":
         return run(async function () {
           await SB.remove("requests", id);
