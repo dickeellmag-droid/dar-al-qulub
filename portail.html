@@ -128,6 +128,7 @@ textarea{resize:vertical}
 .occ-panel h3{font-family:"Cormorant Garamond",serif;font-size:26px;margin:0 0 4px;color:#6E3B55}
 .occ-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .row.al-end{align-items:flex-end}
+.tab-dot{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:#C0392B;color:#fff;font-size:12px;font-weight:500;margin-left:4px;vertical-align:1px}
 
 </style>
 </head>
@@ -260,7 +261,7 @@ var DAQ = (function () {
     return out + letters + (withProg && prog !== null ? progressBar(prog) : "");
   }
   /* ---------- Diplôme ---------- */
-  var DIP_DEFAULT = { url: "", nameY: 50, nameSize: 6, nameColor: "#6E3B55", nameFont: "Great Vibes", showDate: true, nameX: 50, dateY: 68, dateX: 50, dateSize: 2.2, dateColor: "#4A3A42", nameCaps: false };
+  var DIP_DEFAULT = { url: "", nameY: 50, nameSize: 6, nameColor: "#6E3B55", nameFont: "Great Vibes", showDate: true, nameX: 50, dateY: 68, dateX: 50, dateSize: 2.2, dateColor: "#4A3A42", nameCaps: false, dateFmt: "court" };
   function dipCfg(c) { var o = {}; for (var k in DIP_DEFAULT) o[k] = DIP_DEFAULT[k]; for (var j in (c || {})) if (c[j] !== null && c[j] !== undefined) o[j] = c[j]; return o; }
   var imgCache = {};
   function loadImg(src) {
@@ -281,6 +282,8 @@ var DAQ = (function () {
     while (x.measureText(name).width > maxW && ns > 10) { ns -= 2; x.font = ns + "px '" + cfg.nameFont + "', Georgia, serif"; sp(ns); }
     x.fillText(name, W * cfg.nameX / 100, H * cfg.nameY / 100);
     try { x.letterSpacing = "0px"; } catch (e) {}
+    if (dateTxt && cfg.dateFmt === "court") { var mm = /(\d{1,2}) (\S+) (\d{4})/.exec(dateTxt), mo = ["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"]; if (mm) dateTxt = ("0" + mm[1]).slice(-2) + "/" + ("0" + (mo.indexOf(mm[2]) + 1)).slice(-2) + "/" + mm[3]; }
+    else if (dateTxt && cfg.dateFmt === "sans") dateTxt = dateTxt.replace(/^Le /, "");
     if (cfg.showDate && dateTxt) { x.fillStyle = cfg.dateColor; x.font = (W * cfg.dateSize / 100) + "px Jost, system-ui, sans-serif"; x.fillText(dateTxt, W * cfg.dateX / 100, H * cfg.dateY / 100); }
     return true;
   }
@@ -543,7 +546,9 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     h += zoomCard();
     var tabs = [["cal", "Mon calendrier"], ["reports", "Rapports & suggestions"], ["mat", "Supports de cours"], ["req", "Mes demandes"]];
     if (st.graduated) tabs.unshift(["dip", "Mon souvenir de parcours"]);
-    h += '<nav class="tabs">' + tabs.map(function (t) { return '<button data-act="tab" data-v="' + t[0] + '" class="' + (ui.tab === t[0] ? "on" : "") + '">' + t[1] + "</button>"; }).join("") + "</nav>";
+    markSeen(ui.tab);
+    var nb = unseen();
+    h += '<nav class="tabs">' + tabs.map(function (t) { var n = nb[t[0]] || 0; return '<button data-act="tab" data-v="' + t[0] + '" class="' + (ui.tab === t[0] ? "on" : "") + '">' + t[1] + (n ? ' <span class="tab-dot">' + n + "</span>" : "") + "</button>"; }).join("") + "</nav>";
     h += ui.tab === "dip" ? viewDip() : ui.tab === "cal" ? viewCal() : ui.tab === "reports" ? viewReports() : ui.tab === "mat" ? viewMaterials() : viewReq();
     app.innerHTML = h + "</div>";
     if (ui.tab === "dip") drawDip();
@@ -607,6 +612,26 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
         '<div><button class="btn" type="submit" id="rq-btn">' + (ui.occType === "move" ? "Envoyer ma demande de déplacement" : "Envoyer ma demande d’annulation") + '</button></div><p class="err" id="rq-err"></p></form>';
     }
     return h + "</div>";
+  }
+  /* ---------- Pastilles « nouveau » (gardées sur cet appareil) ---------- */
+  function seenGet() { try { return JSON.parse(localStorage.getItem("daq-seen-" + st.code)) || {}; } catch (e) { return {}; } }
+  function seenSet(s) { try { localStorage.setItem("daq-seen-" + st.code, JSON.stringify(s)); } catch (e) {} }
+  function unseen() {
+    var s = seenGet(), r = s.r || [], m = s.m || [], qq = s.q || {};
+    return {
+      reports: (st.reports || []).filter(function (x) { return r.indexOf(x.id) < 0; }).length,
+      mat: (st.materials || []).filter(function (x) { return m.indexOf(x.id) < 0; }).length,
+      req: (st.requests || []).filter(function (x) { return x.type !== "propose" && x.status !== "pending" && qq[x.id] !== x.status; }).length,
+      cal: (st.requests || []).filter(function (x) { return x.type === "propose" && x.status === "pending"; }).length
+    };
+  }
+  function markSeen(tab) {
+    var s = seenGet();
+    if (tab === "reports") s.r = (st.reports || []).map(function (x) { return x.id; });
+    else if (tab === "mat") s.m = (st.materials || []).map(function (x) { return x.id; });
+    else if (tab === "req") { s.q = {}; (st.requests || []).forEach(function (x) { s.q[x.id] = x.status; }); }
+    else return;
+    seenSet(s);
   }
   function viewDip() {
     var d = st.diploma;

@@ -128,6 +128,7 @@ textarea{resize:vertical}
 .occ-panel h3{font-family:"Cormorant Garamond",serif;font-size:26px;margin:0 0 4px;color:#6E3B55}
 .occ-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .row.al-end{align-items:flex-end}
+.tab-dot{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:#C0392B;color:#fff;font-size:12px;font-weight:500;margin-left:4px;vertical-align:1px}
 
 </style>
 </head>
@@ -260,7 +261,7 @@ var DAQ = (function () {
     return out + letters + (withProg && prog !== null ? progressBar(prog) : "");
   }
   /* ---------- Diplôme ---------- */
-  var DIP_DEFAULT = { url: "", nameY: 50, nameSize: 6, nameColor: "#6E3B55", nameFont: "Great Vibes", showDate: true, nameX: 50, dateY: 68, dateX: 50, dateSize: 2.2, dateColor: "#4A3A42", nameCaps: false };
+  var DIP_DEFAULT = { url: "", nameY: 50, nameSize: 6, nameColor: "#6E3B55", nameFont: "Great Vibes", showDate: true, nameX: 50, dateY: 68, dateX: 50, dateSize: 2.2, dateColor: "#4A3A42", nameCaps: false, dateFmt: "court" };
   function dipCfg(c) { var o = {}; for (var k in DIP_DEFAULT) o[k] = DIP_DEFAULT[k]; for (var j in (c || {})) if (c[j] !== null && c[j] !== undefined) o[j] = c[j]; return o; }
   var imgCache = {};
   function loadImg(src) {
@@ -281,6 +282,8 @@ var DAQ = (function () {
     while (x.measureText(name).width > maxW && ns > 10) { ns -= 2; x.font = ns + "px '" + cfg.nameFont + "', Georgia, serif"; sp(ns); }
     x.fillText(name, W * cfg.nameX / 100, H * cfg.nameY / 100);
     try { x.letterSpacing = "0px"; } catch (e) {}
+    if (dateTxt && cfg.dateFmt === "court") { var mm = /(\d{1,2}) (\S+) (\d{4})/.exec(dateTxt), mo = ["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"]; if (mm) dateTxt = ("0" + mm[1]).slice(-2) + "/" + ("0" + (mo.indexOf(mm[2]) + 1)).slice(-2) + "/" + mm[3]; }
+    else if (dateTxt && cfg.dateFmt === "sans") dateTxt = dateTxt.replace(/^Le /, "");
     if (cfg.showDate && dateTxt) { x.fillStyle = cfg.dateColor; x.font = (W * cfg.dateSize / 100) + "px Jost, system-ui, sans-serif"; x.fillText(dateTxt, W * cfg.dateX / 100, H * cfg.dateY / 100); }
     return true;
   }
@@ -722,7 +725,8 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
   }
   function reportsBlock(o, title, hint) {
     var ref = ownerRef(o);
-    var h = '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">' + title + "</h2>" + (hint ? '<p class="muted" style="margin:0">' + hint + "</p>" : "") +
+    var h = '<div class="card stack" style="margin-bottom:24px"><div class="row" style="align-items:center"><h2 style="font-size:30px;flex:1 1 auto">' + title + '</h2><div style="flex:0 0 auto"><button class="btn' + (ui.repOpen ? " ghost" : "") + ' small" data-act="repToggle">' + (ui.repOpen ? "Fermer" : "+ Nouveau rapport") + "</button></div></div>" + (hint ? '<p class="muted" style="margin:0">' + hint + "</p>" : "");
+    if (ui.repOpen) h +=
       '<form class="stack soft" data-form="addReport" data-o="' + ref + '" style="padding:18px;border-radius:8px">' +
       '<div class="row"><div style="flex:0 1 220px"><label for="rp-date">Date du cours</label><input id="rp-date" name="date" type="date" required value="' + DAQ.localYmd(new Date()) + '"></div>' +
       '<div style="flex:0 1 220px"><label for="rp-lesson">Leçon travaillée</label><select id="rp-lesson" name="lesson"><option value="">—</option>' + LESSONS.map(function (l, i) { return "<option" + (i === Math.min(currentProg(o), LESSONS.length - 1) ? " selected" : "") + ">" + esc(l) + "</option>"; }).join("") + "</select></div>" +
@@ -737,8 +741,9 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     var reps = o.reports.slice().sort(function (a, b) { return b.date.localeCompare(a.date); });
     var asc = reps.slice().sort(function (a, b) { return a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)); });
     h += reps.length ? "<div>" + reps.map(function (r) {
-      return '<div class="report"><div class="row" style="align-items:center"><div style="flex:1 1 auto"><div class="rp-date">' + esc(cap(DAQ.dayLabel(r.date))) + '</div><h4 style="margin:0">Rapport ' + (asc.indexOf(r) + 1) + '</h4></div><div style="flex:0 0 auto"><button class="btn danger small" data-act="delReport" data-o="' + ref + '" data-id="' + r.id + '">Supprimer</button></div></div><div style="margin-top:10px">' + DAQ.reportHtml(r.content) + "</div>" +
-        (r.suggestions ? '<div class="sugg"><b>À faire avant le prochain cours</b>' + DAQ.reportHtml(r.suggestions) + "</div>" : "") + (DAQ.reportProg(r.content) !== null ? DAQ.progressBar(DAQ.reportProg(r.content)) : "") + "</div>";
+      var les = (/^#\s*(Leçon[^\n]*|Lecture du muṣḥaf[^\n]*)/m.exec(r.content || "") || [])[1] || "";
+      return '<details class="report rp-fold"><summary><span><span class="rp-date">' + esc(cap(DAQ.dayLabel(r.date))) + '</span><span class="rp-title">Rapport ' + (asc.indexOf(r) + 1) + "</span>" + (les ? '<span class="rp-sub">' + esc(les) + "</span>" : "") + '</span><i class="rp-chev" aria-hidden="true"></i></summary><div style="text-align:right"><button class="btn danger small" data-act="delReport" data-o="' + ref + '" data-id="' + r.id + '">Supprimer</button></div><div style="margin-top:10px">' + DAQ.reportHtml(r.content) + "</div>" +
+        (r.suggestions ? '<div class="sugg"><b>À faire avant le prochain cours</b>' + DAQ.reportHtml(r.suggestions) + "</div>" : "") + (DAQ.reportProg(r.content) !== null ? DAQ.progressBar(DAQ.reportProg(r.content)) : "") + "</details>";
     }).join("") + "</div>" : '<p class="muted" style="margin:0">Aucun rapport publié.</p>';
     return h + "</div>";
   }
@@ -765,7 +770,9 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     if (!list.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucune inscription pour l’instant.</p></div>';
     return h + list.map(function (a) {
       var badge = a.status === "pending" ? '<span class="badge red">À traiter</span>' : a.status === "accepted" ? '<span class="badge green">Acceptée</span>' : '<span class="badge grey">Refusée</span>';
-      var c = '<div class="card stack" style="margin-bottom:18px"><div class="row" style="align-items:center"><div style="flex:1 1 auto"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:30px">' + esc(a.prenom) + "</span> " + badge + '</div><div class="muted" style="flex:0 0 auto">Reçue le ' + esc(new Date(a.recu).toLocaleDateString("fr-FR")) + "</div></div>" +
+      var open = a.status === "pending" || (ui.appOpen && ui.appOpen[a.id]);
+      if (!open) return '<div class="card" style="margin-bottom:12px;padding:16px 22px"><div class="row" style="align-items:center"><div style="flex:1 1 auto"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:24px">' + esc(a.prenom) + "</span> " + badge + '<div class="muted" style="font-size:14px">' + esc([a.pays, a.formule || a.preference, a.jours].filter(function (x) { return x && x !== "—"; }).join(" · ")) + '</div></div><div style="flex:0 0 auto"><button class="btn ghost small" data-act="appToggle" data-id="' + a.id + '">Voir</button></div></div></div>';
+      var c = '<div class="card stack" style="margin-bottom:18px"><div class="row" style="align-items:center"><div style="flex:1 1 auto"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:30px">' + esc(a.prenom) + "</span> " + badge + (a.status !== "pending" ? ' <button class="btn ghost small" data-act="appToggle" data-id="' + a.id + '" style="margin-left:8px">Réduire</button>' : "") + '</div><div class="muted" style="flex:0 0 auto">Reçue le ' + esc(new Date(a.recu).toLocaleDateString("fr-FR")) + "</div></div>" +
         '<div class="row" style="gap:6px 28px;line-height:1.7"><div>' + appRow("Âge", a.age) + appRow("Pays", a.pays) + appRow("WhatsApp", a.whatsapp) + appRow("E-mail", a.email) + appRow("Niveau", a.niveau) + appRow("Recherche", a.objectif) + "</div>" +
         "<div>" + appRow("Jours", a.jours) + appRow("Heure souhaitée", appTime(a)) + appRow("Début souhaité", a.date_debut) + appRow("Préférence", a.preference) + appRow("Format", a.format) + appRow("Lieu", a.lieu) + "</div></div>" +
         (a.motivation && a.motivation !== "—" ? '<div class="sugg"><b>Pourquoi elle fait cette démarche</b>' + DAQ.nl2br(a.motivation) + "</div>" : "");
@@ -938,19 +945,17 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
   /* ---------- Diplôme ---------- */
   function dipWork() { if (!ui.dip) ui.dip = DAQ.dipCfg(data.settings.diploma); return ui.dip; }
   function diplomaBlock() {
-    var d = dipWork();
-    function rng(k, label, min, max, step) { return '<div><label>' + label + ' <span class="muted" id="dv-' + k + '">' + d[k] + '</span></label><input type="range" data-dip="' + k + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + d[k] + '" style="width:100%;accent-color:#6E3B55"></div>'; }
-    function col(k, label) { return '<div><label>' + label + '</label><select data-dip="' + k + '">' + [["#6E3B55", "Prune"], ["#E3A07A", "Abricot"], ["#B8913A", "Or"], ["#4A3A42", "Gris foncé"], ["#2E1C26", "Noir"], ["#FFFFFF", "Blanc"]].map(function (c) { return '<option value="' + c[0] + '"' + (d[k] === c[0] ? " selected" : "") + ">" + c[1] + "</option>"; }).join("") + "</select></div>"; }
-    return '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Souvenir de parcours</h2>' +
-      '<p class="muted" style="margin:0">Crée ton souvenir de parcours dans Canva en laissant <b style="font-weight:500">un espace vide pour le nom</b> (et pour la date), exporte-le en <b style="font-weight:500">PNG</b>, puis ajoute-le ici. Le nom de chaque élève s’ajoute tout seul quand tu marques son parcours terminé.</p>' +
-      '<div><label for="dip-file">Image du souvenir de parcours (PNG ou JPG)</label><input id="dip-file" type="file" accept="image/png,image/jpeg" data-dip-file="1"></div>' +
-      '<div class="row">' + rng("nameY", "Hauteur du nom (%)", 5, 95, 0.5) + rng("nameX", "Gauche ↔ droite (%)", 5, 95, 0.5) + rng("nameSize", "Taille du nom", 2, 14, 0.2) + "</div>" +
-      '<div class="row"><div><label>Écriture du nom</label><select data-dip="nameFont">' + [["Great Vibes", "Calligraphie"], ["Cormorant Garamond", "Classique"], ["Jost", "Moderne"]].map(function (f) { return '<option value="' + f[0] + '"' + (d.nameFont === f[0] ? " selected" : "") + ">" + f[1] + "</option>"; }).join("") + "</select></div>" + col("nameColor", "Couleur du nom") + "</div>" +
-      '<div><label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" data-dip="nameCaps"' + (d.nameCaps ? " checked" : "") + ' style="width:16px;height:16px"> Nom en MAJUSCULES espacées</label></div>' +
-      '<div><label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" data-dip="showDate"' + (d.showDate ? " checked" : "") + ' style="width:16px;height:16px"> Afficher la date du souvenir</label></div>' +
-      '<div class="row">' + rng("dateY", "Hauteur de la date (%)", 5, 95, 0.5) + rng("dateX", "Gauche ↔ droite (%)", 5, 95, 0.5) + rng("dateSize", "Taille de la date", 1, 6, 0.1) + col("dateColor", "Couleur de la date") + "</div>" +
-      '<div id="dip-wrap" style="border:1px dashed #EED3C3;border-radius:10px;padding:10px;text-align:center"><canvas id="dip-prev" style="max-width:100%;height:auto;display:none"></canvas><p class="muted" id="dip-empty" style="margin:20px 0">Ajoute l’image de ton souvenir de parcours pour voir l’aperçu.</p></div>' +
-      '<div><button class="btn" data-act="saveDip">Enregistrer le souvenir</button></div></div>';
+    var d = dipWork(), saved = data.settings.diploma && data.settings.diploma.url;
+    var h = '<div class="card stack" style="margin-bottom:24px"><div class="row" style="align-items:center"><h2 style="font-size:30px;flex:1 1 auto">Souvenir de parcours</h2>' +
+      (saved && !ui.dipEdit ? '<div style="flex:0 0 auto"><button class="btn ghost small" data-act="dipEdit">Modifier</button></div>' : "") + "</div>";
+    if (saved && !ui.dipEdit) return h + '<div style="text-align:center"><canvas id="dip-prev" style="max-width:360px;width:100%;height:auto;display:none;border-radius:6px"></canvas><p class="muted" id="dip-empty" style="margin:10px 0"></p></div></div>';
+    h += '<p class="muted" style="margin:0">1. Ajoute l’image faite dans Canva (PNG). 2. Clique sur l’aperçu là où doit aller le <b style="font-weight:500">nom</b>, puis là où doit aller la <b style="font-weight:500">date</b>. 3. Enregistre. C’est tout.</p>' +
+      '<div><input id="dip-file" type="file" accept="image/png,image/jpeg" data-dip-file="1"></div>' +
+      '<div class="occ-actions" style="margin-top:0"><button class="btn small' + (ui.dipMode === "date" ? " ghost" : "") + '" data-act="dipMode" data-v="name">Placer le nom</button><button class="btn small' + (ui.dipMode === "date" ? "" : " ghost") + '" data-act="dipMode" data-v="date">Placer la date</button>' +
+      '<span style="flex:1"></span><button class="btn ghost small" data-act="dipSize" data-v="-1" aria-label="Nom plus petit">A−</button><button class="btn ghost small" data-act="dipSize" data-v="1" aria-label="Nom plus grand">A+</button></div>' +
+      '<div style="border:1px dashed #EED3C3;border-radius:10px;padding:10px;text-align:center"><canvas id="dip-prev" title="Clique pour placer" style="max-width:100%;height:auto;display:none;cursor:crosshair"></canvas><p class="muted" id="dip-empty" style="margin:20px 0">Ajoute l’image pour voir l’aperçu.</p></div>' +
+      '<div class="occ-actions" style="margin-top:0"><button class="btn" data-act="saveDip">Enregistrer</button>' + (saved ? '<button class="btn ghost" data-act="dipCancel">Annuler</button>' : "") + "</div></div>";
+    return h;
   }
   function drawDipPreview() {
     var cv = document.getElementById("dip-prev"); if (!cv) return;
@@ -960,6 +965,12 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
       if (okk) { cv.style.display = "inline-block"; var e = document.getElementById("dip-empty"); if (e) e.style.display = "none"; }
     }).catch(function () {});
   }
+  app.addEventListener("click", function (e) {
+    if (e.target.id !== "dip-prev" || !(ui.dipEdit || !(data.settings.diploma && data.settings.diploma.url))) return;
+    var b = e.target.getBoundingClientRect(), px = Math.round((e.clientX - b.left) / b.width * 1000) / 10, py = Math.round((e.clientY - b.top) / b.height * 1000) / 10, d = dipWork();
+    if (ui.dipMode === "date") { d.dateX = px; d.dateY = py; d.showDate = true; } else { d.nameX = px; d.nameY = py; ui.dipMode = "date"; render(); return; }
+    drawDipPreview();
+  });
   app.addEventListener("input", function (e) {
     var k = e.target.getAttribute && e.target.getAttribute("data-dip"); if (!k) return;
     var d = dipWork(); d[k] = e.target.type === "checkbox" ? e.target.checked : e.target.type === "range" ? +e.target.value : e.target.value;
@@ -1071,13 +1082,19 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
       case "restore": return run(async function () { var r0 = splitKey(el.getAttribute("data-k")); o.exceptions = o.exceptions.filter(function (e) { return !(e.date === r0.date && e.time === r0.time && e.type !== "extra"); }); await persistCal(o); });
       case "restoreMove": return run(async function () { var f = splitKey(el.getAttribute("data-f")); o.exceptions = o.exceptions.filter(function (e) { return !(e.type === "move" && e.date === f.date && e.time === f.time); }); await persistCal(o); });
       case "delExtra": return run(async function () { var x = splitKey(el.getAttribute("data-k")); o.exceptions = o.exceptions.filter(function (e) { return !(e.type === "extra" && e.date === x.date && e.time === x.time); }); await persistCal(o); });
+      case "dipEdit": ui.dipEdit = true; ui.dipMode = "name"; return render();
+      case "dipCancel": ui.dipEdit = false; ui.dip = null; ui.dipFile = null; ui.dipBlob = null; return render();
+      case "dipMode": ui.dipMode = el.getAttribute("data-v"); return render();
+      case "dipSize": var dw = dipWork(); dw.nameSize = Math.max(2, Math.min(14, +dw.nameSize + 0.5 * +el.getAttribute("data-v"))); return drawDipPreview();
       case "saveDip":
         return run(async function () {
           var d = dipWork(), cfg = {}; for (var k in d) cfg[k] = d[k];
           if (ui.dipFile) { var ext = (ui.dipFile.name.split(".").pop() || "png").toLowerCase(); cfg.url = await SB.upload("diplome/" + DAQ.uid() + "." + ext, ui.dipFile); }
           if (!cfg.url) throw new Error("Ajoute d’abord l’image du souvenir de parcours.");
-          await SB.update("settings", 1, { diploma: cfg }); data.settings.diploma = cfg; ui.dip = DAQ.dipCfg(cfg); ui.dipFile = null;
+          await SB.update("settings", 1, { diploma: cfg }); data.settings.diploma = cfg; ui.dip = DAQ.dipCfg(cfg); ui.dipFile = null; ui.dipEdit = false;
         }, "Souvenir de parcours enregistré.");
+      case "repToggle": ui.repOpen = !ui.repOpen; return render();
+      case "appToggle": ui.appOpen = ui.appOpen || {}; ui.appOpen[id] = !ui.appOpen[id]; return render();
       case "toggleSessions": ui.allSessions = !ui.allSessions; return render();
       case "occSel": ui.occSel = { o: el.getAttribute("data-o"), k: el.getAttribute("data-k") }; ui.moveKey = null; return render();
       case "occClose": ui.occSel = null; ui.moveKey = null; return render();
@@ -1204,6 +1221,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
         return run(async function () {
           var rep = buildReport(f, v);
           var row = await SB.insert("reports", { student_id: o.code ? o.id : null, group_id: o.code ? null : o.id, date: v.date, content: rep.content, suggestions: rep.suggestions });
+          ui.repOpen = false;
           o.reports.push(mapReport(row));
         }, "Rapport publié.");
     }
