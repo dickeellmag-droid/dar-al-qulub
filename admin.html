@@ -769,8 +769,24 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     if (!/^\d{2}:\d{2}$/.test(a.heure || "")) return "";
     return hm(zonedToUtc(DAQ.localYmd(new Date()), a.heure, a.tz || ML), ML);
   }
+  function waitlistBlock() {
+    var h = "";
+    var n = data.waitlist.length;
+    h += '<div class="card stack" style="margin-bottom:24px"><div class="row" style="align-items:center"><h2 style="font-size:30px;flex:1 1 auto">Liste d’attente' + (n ? ' <span class="tab-dot">' + n + "</span>" : "") + "</h2>" + (n ? '<div style="flex:0 0 auto"><button class="btn ghost small" data-act="wlToggle">' + (ui.wlOpen ? "Réduire" : "Voir") + "</button></div>" : "") + "</div>";
+    if (!n) return h + '<p class="muted" style="margin:0">Personne sur la liste d’attente.</p></div>';
+    if (!ui.wlOpen) return h + "</div>";
+    h += data.waitlist.length ? '<div class="list">' + data.waitlist.map(function (w) {
+      var d = w.data || {};
+      return '<div class="item"><span><b style="font-weight:500">' + esc(d.prenom || "—") + "</b> " + (d.whatsapp ? '<span class="muted">' + esc(d.whatsapp) + "</span> " : "") + (d.preference ? '<span class="badge grey">' + esc(d.preference) + "</span> " : "") +
+        '<span class="muted">· ' + esc(new Date(w.created_at).toLocaleDateString("fr-FR")) + '</span></span><span style="display:flex;gap:8px">' +
+        (d.whatsapp ? '<button class="btn wa small" data-act="waWait" data-id="' + w.id + '">WhatsApp</button>' : "") + (d.age ? '<button class="btn ghost small" data-act="waitToApp" data-id="' + w.id + '">Passer en inscription</button>' : "") +
+        '<button class="btn danger small" data-act="delWait" data-id="' + w.id + '">Retirer</button></span></div>';
+    }).join("") + "</div>" : '<p class="muted" style="margin:0">Personne sur la liste d’attente.</p>';
+    h += "</div>";
+    return h;
+  }
   function viewApps() {
-    var h = '<h1 style="font-size:44px;margin-bottom:24px">Inscriptions</h1>';
+    var h = '<h1 style="font-size:44px;margin-bottom:24px">Inscriptions</h1>' + waitlistBlock();
     var list = data.applications.slice().sort(function (a, b) { return (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) || (b.recu || "").localeCompare(a.recu || ""); });
     if (!list.length) return h + '<div class="card soft" style="text-align:center;padding:48px"><p style="margin:0;font-size:18px">Aucune inscription pour l’instant.</p></div>';
     return h + list.map(function (a) {
@@ -934,7 +950,11 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
   function viewMaterials() {
     var opts = '<option value="all">Toutes les élèves</option>' + data.groups.map(function (g) { return '<option value="g:' + g.id + '">' + esc(gLabel(g.name)) + "</option>"; }).join("") +
       data.students.filter(function (s) { return !s.graduated; }).map(function (s) { return '<option value="s:' + s.id + '">' + esc(s.name) + " (" + esc(s.code) + ")</option>"; }).join("");
+    var s = data.settings;
     var h = '<h1 style="font-size:44px;margin-bottom:24px">Supports de cours</h1>' +
+      '<form class="card stack" data-form="saveGlobalZoom" style="margin-bottom:24px"><h2 style="font-size:30px">Lien Zoom des cours</h2>' +
+      '<div><label for="gz">Un seul lien pour toutes les élèves et tous les cours</label><input id="gz" name="zoom" type="url" placeholder="https://zoom.us/j/…" value="' + esc(s.zoom_link || "") + '"></div>' +
+      '<div><button class="btn" type="submit">Enregistrer</button></div></form>' +
       '<form class="card soft stack" data-form="addMaterial" style="margin-bottom:28px"><h2 style="font-size:28px">Ajouter un document</h2>' +
       '<div class="row"><div><label for="mt-title">Titre</label><input id="mt-title" name="title" placeholder="Titre du document (facultatif)"></div><div><label for="mt-for">Pour qui ?</label><select id="mt-for" name="for">' + opts + "</select></div></div>" +
       '<div><label for="mt-file">Fichier (PDF, image, audio…)</label><input id="mt-file" name="file" type="file"><p id="mt-err" style="color:#C0392B;margin:6px 0 0;font-size:14px"></p></div>' +
@@ -992,9 +1012,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
   function viewSave() {
     var s = data.settings, ind = data.students.filter(function (x) { return !x.groupId && !x.graduated; }).length, grpN = data.students.filter(function (x) { return x.groupId && !x.graduated; }).length;
     var h = '<h1 style="font-size:44px;margin-bottom:24px">Réglages</h1>' + diplomaBlock() +
-      '<form class="card stack" data-form="saveGlobalZoom" style="margin-bottom:24px"><h2 style="font-size:30px">Lien Zoom des cours</h2>' +
-      '<div><label for="gz">Un seul lien pour toutes les élèves et tous les cours</label><input id="gz" name="zoom" type="url" placeholder="https://zoom.us/j/…" value="' + esc(s.zoom_link || "") + '"></div>' +
-      '<div><button class="btn" type="submit">Enregistrer</button></div></form>' +
+
       '<form class="card stack" data-form="saveSettings" style="margin-bottom:24px"><h2 style="font-size:30px">Places disponibles</h2>' +
 
       '<div class="row"><div><label for="st-ind">Places en individuel</label><input id="st-ind" name="individual_limit" type="number" min="0" max="200" value="' + s.individual_limit + '"></div>' +
@@ -1003,15 +1021,6 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
       '<p style="margin:0">Actuellement : <b>' + ind + " / " + s.individual_limit + "</b> en individuel " + (ind >= s.individual_limit ? '<span class="badge red">Complet</span>' : '<span class="badge green">Ouvert</span>') +
       " · <b>" + grpN + " / " + (s.group_count * s.group_size) + "</b> en groupe " + (grpN >= s.group_count * s.group_size ? '<span class="badge red">Complet</span>' : '<span class="badge green">Ouvert</span>') + "</p>" +
       '<div><button class="btn" type="submit">Enregistrer</button></div></form>';
-    h += '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Liste d’attente</h2>';
-    h += data.waitlist.length ? '<div class="list">' + data.waitlist.map(function (w) {
-      var d = w.data || {};
-      return '<div class="item"><span><b style="font-weight:500">' + esc(d.prenom || "—") + "</b> " + (d.whatsapp ? '<span class="muted">' + esc(d.whatsapp) + "</span> " : "") + (d.preference ? '<span class="badge grey">' + esc(d.preference) + "</span> " : "") +
-        '<span class="muted">· ' + esc(new Date(w.created_at).toLocaleDateString("fr-FR")) + '</span></span><span style="display:flex;gap:8px">' +
-        (d.whatsapp ? '<button class="btn wa small" data-act="waWait" data-id="' + w.id + '">WhatsApp</button>' : "") + (d.age ? '<button class="btn ghost small" data-act="waitToApp" data-id="' + w.id + '">Passer en inscription</button>' : "") +
-        '<button class="btn danger small" data-act="delWait" data-id="' + w.id + '">Retirer</button></span></div>';
-    }).join("") + "</div>" : '<p class="muted" style="margin:0">Personne sur la liste d’attente.</p>';
-    h += "</div>";
     h += '<form class="card stack" data-form="changePw" style="margin-bottom:24px;max-width:680px"><h2 style="font-size:30px">Mon mot de passe admin</h2>' +
       '<div class="row"><div><label for="pw1">Nouveau mot de passe</label><input id="pw1" name="pw" type="password" minlength="8" required autocomplete="new-password"></div>' +
       '<div><label for="pw2">Confirme-le</label><input id="pw2" name="pw2" type="password" minlength="8" required autocomplete="new-password"></div></div>' +
@@ -1102,6 +1111,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
           if (!cfg.url) throw new Error("Ajoute d’abord l’image du souvenir de parcours.");
           await SB.update("settings", 1, { diploma: cfg }); data.settings.diploma = cfg; ui.dip = DAQ.dipCfg(cfg); ui.dipFile = null; ui.dipEdit = false;
         }, "Souvenir de parcours enregistré.");
+      case "wlToggle": ui.wlOpen = !ui.wlOpen; return render();
       case "repToggle": ui.repOpen = !ui.repOpen; return render();
       case "appToggle": ui.appOpen = ui.appOpen || {}; ui.appOpen[id] = !ui.appOpen[id]; return render();
       case "toggleSessions": ui.allSessions = !ui.allSessions; return render();
