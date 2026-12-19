@@ -260,7 +260,7 @@ var DAQ = (function () {
     return out + letters + (withProg && prog !== null ? progressBar(prog) : "");
   }
   /* ---------- Diplôme ---------- */
-  var DIP_DEFAULT = { url: "", nameY: 50, nameSize: 6, nameColor: "#6E3B55", nameFont: "Great Vibes", showDate: true, dateY: 68, dateSize: 2.2, dateColor: "#4A3A42" };
+  var DIP_DEFAULT = { url: "", nameY: 50, nameSize: 6, nameColor: "#6E3B55", nameFont: "Great Vibes", showDate: true, nameX: 50, dateY: 68, dateX: 50, dateSize: 2.2, dateColor: "#4A3A42", nameCaps: false };
   function dipCfg(c) { var o = {}; for (var k in DIP_DEFAULT) o[k] = DIP_DEFAULT[k]; for (var j in (c || {})) if (c[j] !== null && c[j] !== undefined) o[j] = c[j]; return o; }
   var imgCache = {};
   function loadImg(src) {
@@ -274,10 +274,14 @@ var DAQ = (function () {
     canvas.width = W; canvas.height = H;
     var x = canvas.getContext("2d"); x.drawImage(im, 0, 0, W, H);
     x.textAlign = "center"; x.textBaseline = "middle";
-    var ns = W * cfg.nameSize / 100; x.fillStyle = cfg.nameColor; x.font = ns + "px '" + cfg.nameFont + "', Georgia, serif";
-    while (x.measureText(name).width > W * 0.82 && ns > 10) { ns -= 2; x.font = ns + "px '" + cfg.nameFont + "', Georgia, serif"; }
-    x.fillText(name, W / 2, H * cfg.nameY / 100);
-    if (cfg.showDate && dateTxt) { x.fillStyle = cfg.dateColor; x.font = (W * cfg.dateSize / 100) + "px Jost, system-ui, sans-serif"; x.fillText(dateTxt, W / 2, H * cfg.dateY / 100); }
+    if (cfg.nameCaps) name = name.toUpperCase();
+    function sp(px) { try { x.letterSpacing = cfg.nameCaps ? Math.round(px * 0.18) + "px" : "0px"; } catch (e) {} }
+    var ns = W * cfg.nameSize / 100; x.fillStyle = cfg.nameColor; x.font = ns + "px '" + cfg.nameFont + "', Georgia, serif"; sp(ns);
+    var maxW = W * Math.min(0.82, 2 * Math.min(cfg.nameX, 100 - cfg.nameX) / 100 * 0.95);
+    while (x.measureText(name).width > maxW && ns > 10) { ns -= 2; x.font = ns + "px '" + cfg.nameFont + "', Georgia, serif"; sp(ns); }
+    x.fillText(name, W * cfg.nameX / 100, H * cfg.nameY / 100);
+    try { x.letterSpacing = "0px"; } catch (e) {}
+    if (cfg.showDate && dateTxt) { x.fillStyle = cfg.dateColor; x.font = (W * cfg.dateSize / 100) + "px Jost, system-ui, sans-serif"; x.fillText(dateTxt, W * cfg.dateX / 100, H * cfg.dateY / 100); }
     return true;
   }
   function loadScript(src) { return new Promise(function (ok, ko) { if (document.querySelector('script[src="' + src + '"]')) return ok(); var s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = ko; document.head.appendChild(s); }); }
@@ -798,11 +802,11 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     function card(s) {
       var p = s.requests.filter(function (r) { return r.status === "pending" && r.type !== "propose"; }).length, g = s.groupId && grp(s.groupId);
       return '<div class="item"><div><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:26px">' + esc(s.name) + '</span><span class="badge code">' + esc(s.code) + "</span>" +
-        '<span class="badge ' + (g ? "plum" : "apricot") + '">' + (g ? esc(gLabel(g.name)) : "Individuel") + "</span>" + (p ? '<span class="badge red">' + p + " demande" + (p > 1 ? "s" : "") + "</span>" : "") + (s.graduated ? '<span class="badge green">Diplômée</span>' : "") +
+        '<span class="badge ' + (g ? "plum" : "apricot") + '">' + (g ? esc(gLabel(g.name)) : "Individuel") + "</span>" + (p ? '<span class="badge red">' + p + " demande" + (p > 1 ? "s" : "") + "</span>" : "") + (s.graduated ? '<span class="badge green">Parcours terminé</span>' : "") +
         '</div><div class="muted" style="margin-top:4px">' + esc(s.graduated ? "Parcours terminé, alhamdulillah" : nextLabel(calOwner(s))) + '</div></div><button class="btn ghost small" data-act="openS" data-id="' + s.id + '">Ouvrir</button></div>';
     }
     h += '<div class="card"><div class="list">' + act.map(card).join("") + (act.length ? "" : '<p class="muted">Aucune élève en cours.</p>') + "</div></div>";
-    if (grad.length) h += '<h2 style="font-size:30px;margin:36px 0 12px">Diplômées</h2><div class="card"><div class="list">' + grad.map(card).join("") + "</div></div>";
+    if (grad.length) h += '<h2 style="font-size:30px;margin:36px 0 12px">Parcours terminés</h2><div class="card"><div class="list">' + grad.map(card).join("") + "</div></div>";
     return h;
   }
   function requestsBlock(st) {
@@ -824,12 +828,12 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     var h = '<button class="btn ghost small" data-act="tab" data-v="students" style="margin-bottom:20px">← Mes élèves</button>';
     h += '<div class="card soft" style="margin-bottom:24px"><div class="row" style="align-items:flex-start"><div style="flex:2 1 320px">' +
       '<h1 style="font-size:42px">' + esc(st.name) + '</h1><div class="big-code">' + esc(st.code) + "</div>" +
-      '<p class="muted" style="margin:6px 0 0">' + (g ? esc(gLabel(g.name)) : "Individuel") + (st.phone ? " · WhatsApp " + esc(st.phone) : "") + " · depuis le " + esc(DAQ.dayLabel(st.startDate).replace(/^\S+ /, "")) + (st.graduated ? ' · <span class="badge green">Diplômée</span>' : "") + "</p></div>" +
+      '<p class="muted" style="margin:6px 0 0">' + (g ? esc(gLabel(g.name)) : "Individuel") + (st.phone ? " · WhatsApp " + esc(st.phone) : "") + " · depuis le " + esc(DAQ.dayLabel(st.startDate).replace(/^\S+ /, "")) + (st.graduated ? ' · <span class="badge green">Parcours terminé</span>' : "") + "</p></div>" +
       '<div style="flex:1 1 220px;display:flex;flex-direction:column;gap:10px;align-items:stretch">' +
       (st.phone ? '<button class="btn wa" data-act="waNotify">Lui écrire sur WhatsApp</button>' : "") +
       '<button class="btn ghost" data-act="resetAccess">' + (pin ? "Renvoyer ses accès" : "Nouveaux accès (code d’activation)") + "</button>" +
       (g ? '<button class="btn ghost" data-act="openG" data-id="' + g.id + '">Voir le groupe</button>' : "") +
-      '<button class="btn ghost" data-act="editOpen">Modifier</button><button class="btn ghost" data-act="grad">' + (st.graduated ? "Réactiver" : "Marquer diplômée") + "</button></div></div>";
+      '<button class="btn ghost" data-act="editOpen">Modifier</button><button class="btn ghost" data-act="grad">' + (st.graduated ? "Réactiver" : "Marquer parcours terminé") + "</button></div></div>";
     if (pin) h += '<p class="notice" style="margin:18px 0 0">Code d’activation de ' + esc(firstName(st.name)) + ' : <b class="code">' + esc(pin) + "</b>" + (st.phone ? ' <a class="btn small" style="margin-left:10px" target="_blank" rel="noopener" href="' + esc("https://wa.me/" + waNum(st.phone) + "?text=" + encodeURIComponent(accessMessage(st, pin))) + '">Envoyer sur WhatsApp</a>' : "") + "</p>";
     h += "</div>";
     if (ui.editOpen) h += '<form class="card stack" data-form="editStudent" style="margin-bottom:24px"><h2 style="font-size:28px">Modifier</h2>' + studentForm(st) +
@@ -937,15 +941,16 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     var d = dipWork();
     function rng(k, label, min, max, step) { return '<div><label>' + label + ' <span class="muted" id="dv-' + k + '">' + d[k] + '</span></label><input type="range" data-dip="' + k + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + d[k] + '" style="width:100%;accent-color:#6E3B55"></div>'; }
     function col(k, label) { return '<div><label>' + label + '</label><select data-dip="' + k + '">' + [["#6E3B55", "Prune"], ["#E3A07A", "Abricot"], ["#B8913A", "Or"], ["#4A3A42", "Gris foncé"], ["#2E1C26", "Noir"], ["#FFFFFF", "Blanc"]].map(function (c) { return '<option value="' + c[0] + '"' + (d[k] === c[0] ? " selected" : "") + ">" + c[1] + "</option>"; }).join("") + "</select></div>"; }
-    return '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Diplôme</h2>' +
-      '<p class="muted" style="margin:0">Crée ton diplôme dans Canva en laissant <b style="font-weight:500">un espace vide pour le nom</b> (et pour la date), exporte-le en <b style="font-weight:500">PNG</b>, puis ajoute-le ici. Le nom de chaque élève s’ajoute tout seul quand tu la marques diplômée.</p>' +
-      '<div><label for="dip-file">Image du diplôme (PNG ou JPG)</label><input id="dip-file" type="file" accept="image/png,image/jpeg" data-dip-file="1"></div>' +
-      '<div class="row">' + rng("nameY", "Hauteur du nom (%)", 5, 95, 0.5) + rng("nameSize", "Taille du nom", 2, 14, 0.2) + "</div>" +
+    return '<div class="card stack" style="margin-bottom:24px"><h2 style="font-size:30px">Souvenir de parcours</h2>' +
+      '<p class="muted" style="margin:0">Crée ton souvenir de parcours dans Canva en laissant <b style="font-weight:500">un espace vide pour le nom</b> (et pour la date), exporte-le en <b style="font-weight:500">PNG</b>, puis ajoute-le ici. Le nom de chaque élève s’ajoute tout seul quand tu marques son parcours terminé.</p>' +
+      '<div><label for="dip-file">Image du souvenir de parcours (PNG ou JPG)</label><input id="dip-file" type="file" accept="image/png,image/jpeg" data-dip-file="1"></div>' +
+      '<div class="row">' + rng("nameY", "Hauteur du nom (%)", 5, 95, 0.5) + rng("nameX", "Gauche ↔ droite (%)", 5, 95, 0.5) + rng("nameSize", "Taille du nom", 2, 14, 0.2) + "</div>" +
       '<div class="row"><div><label>Écriture du nom</label><select data-dip="nameFont">' + [["Great Vibes", "Calligraphie"], ["Cormorant Garamond", "Classique"], ["Jost", "Moderne"]].map(function (f) { return '<option value="' + f[0] + '"' + (d.nameFont === f[0] ? " selected" : "") + ">" + f[1] + "</option>"; }).join("") + "</select></div>" + col("nameColor", "Couleur du nom") + "</div>" +
-      '<div><label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" data-dip="showDate"' + (d.showDate ? " checked" : "") + ' style="width:16px;height:16px"> Afficher la date du diplôme</label></div>' +
-      '<div class="row">' + rng("dateY", "Hauteur de la date (%)", 5, 95, 0.5) + rng("dateSize", "Taille de la date", 1, 6, 0.1) + col("dateColor", "Couleur de la date") + "</div>" +
-      '<div id="dip-wrap" style="border:1px dashed #EED3C3;border-radius:10px;padding:10px;text-align:center"><canvas id="dip-prev" style="max-width:100%;height:auto;display:none"></canvas><p class="muted" id="dip-empty" style="margin:20px 0">Ajoute l’image de ton diplôme pour voir l’aperçu.</p></div>' +
-      '<div><button class="btn" data-act="saveDip">Enregistrer le diplôme</button></div></div>';
+      '<div><label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" data-dip="nameCaps"' + (d.nameCaps ? " checked" : "") + ' style="width:16px;height:16px"> Nom en MAJUSCULES espacées</label></div>' +
+      '<div><label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" data-dip="showDate"' + (d.showDate ? " checked" : "") + ' style="width:16px;height:16px"> Afficher la date du souvenir</label></div>' +
+      '<div class="row">' + rng("dateY", "Hauteur de la date (%)", 5, 95, 0.5) + rng("dateX", "Gauche ↔ droite (%)", 5, 95, 0.5) + rng("dateSize", "Taille de la date", 1, 6, 0.1) + col("dateColor", "Couleur de la date") + "</div>" +
+      '<div id="dip-wrap" style="border:1px dashed #EED3C3;border-radius:10px;padding:10px;text-align:center"><canvas id="dip-prev" style="max-width:100%;height:auto;display:none"></canvas><p class="muted" id="dip-empty" style="margin:20px 0">Ajoute l’image de ton souvenir de parcours pour voir l’aperçu.</p></div>' +
+      '<div><button class="btn" data-act="saveDip">Enregistrer le souvenir</button></div></div>';
   }
   function drawDipPreview() {
     var cv = document.getElementById("dip-prev"); if (!cv) return;
@@ -963,7 +968,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
   });
   app.addEventListener("change", function (e) {
     var t = e.target;
-    if (t.getAttribute && t.getAttribute("data-dip") && t.type === "checkbox") { dipWork().showDate = t.checked; drawDipPreview(); }
+    if (t.getAttribute && t.getAttribute("data-dip") && t.type === "checkbox") { dipWork()[t.getAttribute("data-dip")] = t.checked; drawDipPreview(); }
     if (t.getAttribute && t.getAttribute("data-dip-file") && t.files && t.files[0]) {
       ui.dipFile = t.files[0]; if (ui.dipBlob) URL.revokeObjectURL(ui.dipBlob); ui.dipBlob = URL.createObjectURL(ui.dipFile); drawDipPreview();
     }
@@ -1053,7 +1058,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
           if (!pin) { pin = newPin(); await SB.adminRpc("admin_set_pin", { p_student: st.id, p_pin: pin }); ui.pins[st.id] = pin; }
           if (st.phone) waOpen(st.phone, accessMessage(st, pin), win); else if (win) win.close();
         });
-      case "grad": return run(async function () { var gd = !st.graduated, when = gd ? DAQ.localYmd(new Date()) : null; await SB.update("students", st.id, { graduated: gd, graduated_at: when }); st.graduated = gd; st.graduatedAt = when; }, st.graduated ? "" : "Marquée diplômée. Son diplôme est prêt dans son espace.");
+      case "grad": return run(async function () { var gd = !st.graduated, when = gd ? DAQ.localYmd(new Date()) : null; await SB.update("students", st.id, { graduated: gd, graduated_at: when }); st.graduated = gd; st.graduatedAt = when; }, st.graduated ? "" : "Parcours terminé ! Son souvenir de parcours est prêt dans son espace.");
       case "delStudent":
         if (!confirm("Supprimer " + st.name + " (" + st.code + ") et tout son historique ? Cette action est définitive.")) return;
         return run(async function () { await SB.remove("students", st.id); data.students = data.students.filter(function (s) { return s.id !== st.id; }); ui.tab = "students"; });
@@ -1070,9 +1075,9 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
         return run(async function () {
           var d = dipWork(), cfg = {}; for (var k in d) cfg[k] = d[k];
           if (ui.dipFile) { var ext = (ui.dipFile.name.split(".").pop() || "png").toLowerCase(); cfg.url = await SB.upload("diplome/" + DAQ.uid() + "." + ext, ui.dipFile); }
-          if (!cfg.url) throw new Error("Ajoute d’abord l’image du diplôme.");
+          if (!cfg.url) throw new Error("Ajoute d’abord l’image du souvenir de parcours.");
           await SB.update("settings", 1, { diploma: cfg }); data.settings.diploma = cfg; ui.dip = DAQ.dipCfg(cfg); ui.dipFile = null;
-        }, "Diplôme enregistré.");
+        }, "Souvenir de parcours enregistré.");
       case "toggleSessions": ui.allSessions = !ui.allSessions; return render();
       case "occSel": ui.occSel = { o: el.getAttribute("data-o"), k: el.getAttribute("data-k") }; ui.moveKey = null; return render();
       case "occClose": ui.occSel = null; ui.moveKey = null; return render();
