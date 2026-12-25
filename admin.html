@@ -64,7 +64,7 @@ textarea{resize:vertical}
 .cal-num{font-size:13px;color:#5E4E56}
 .chip{display:block;font-size:12px;line-height:1.3;padding:3px 6px;border-radius:5px;background:#6E3B55;color:#fff;overflow:hidden;white-space:normal;word-break:break-word}
 .chip b{font-weight:600}
-.chip.done{color:#fff}
+.chip.done{background:#2E7D4F;color:#fff}
 .chip.missed{background:#C0392B;color:#fff;text-decoration:line-through;opacity:.85}
 .chip.pending{outline:2px dashed #E3A07A;outline-offset:1px}
 .chip.done b::after{content:" ✓"}
@@ -233,7 +233,7 @@ var DAQ = (function () {
       var k = year + "-" + pad(month + 1) + "-" + pad(dnum), list = (byDay[k] || []).sort(function (a, b) { return a.dt - b.dt; });
       h += '<div class="cal-cell' + (k === todayK ? " today" : "") + (list.length ? " has" : "") + '"><span class="cal-num">' + dnum + "</span>";
       list.forEach(function (it) {
-        var st = it.color ? (it.cls === "rescheduled" ? ' style="color:' + it.color + ';box-shadow:inset 0 0 0 2px ' + it.color + '"' : (!it.cls || it.cls === "done" || it.cls === "ended") ? ' style="background:' + it.color + '"' : "") : "";
+        var st = it.color ? (it.cls === "rescheduled" ? ' style="color:' + it.color + ';box-shadow:inset 0 0 0 2px ' + it.color + '"' : (!it.cls || it.cls === "ended") ? ' style="background:' + it.color + '"' : "") : "";
         var at = it.k ? ' role="button" tabindex="0" data-act="occSel" data-k="' + esc(it.k) + '"' + (it.o ? ' data-o="' + esc(it.o) + '"' : "") : "";
         h += '<span class="chip ' + (it.cls || "") + (it.sel ? " sel" : "") + '"' + st + at + ' title="' + esc(it.title || it.label) + '">' + (it.time ? "<b>" + esc(it.time) + "</b> " + esc(it.name) : esc(it.label)) + "</span>";
       });
@@ -954,7 +954,7 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
     return '<div class="cal-bar"><button class="btn ghost small" data-act="calPrev" aria-label="Mois précédent">←</button><h3>' + DAQ.monthTitle(y, m) + '</h3><button class="btn ghost small" data-act="calNext" aria-label="Mois suivant">→</button></div>' +
       DAQ.monthGrid(y, m, items) + occPanel(from, to) +
       (legend.length ? '<div class="cal-legend-names">' + legend.join("") + "</div>" : "") +
-      '<div class="legend"><span>Couleur de l’élève : à venir · avec ✓ = effectué</span><span><i style="background:#C0392B"></i>Annulé ou non effectué</span><span><i style="background:#fff;border:2px solid #6E3B55"></i>Déplacé</span><span><i style="background:#fff;outline:2px dashed #E3A07A"></i>Demande à traiter</span></div>';
+      '<div class="legend"><span>Couleur de l’élève : à venir</span><span><i style="background:#2E7D4F"></i>Effectué ✓</span><span><i style="background:#C0392B"></i>Annulé ou non effectué</span><span><i style="background:#fff;border:2px solid #6E3B55"></i>Déplacé</span><span><i style="background:#fff;outline:2px dashed #E3A07A"></i>Demande à traiter</span></div>';
   }
   function refObj(ref) { var id = String(ref || "").slice(2); return ref && ref[0] === "s" ? data.students.filter(function (s) { return s.id === id; })[0] : data.groups.filter(function (g) { return g.id === id; })[0]; }
   function occPanel(from, to) {
