@@ -885,7 +885,8 @@ img[src^="data:image/svg"]{cursor:pointer;transition:transform .5s ease}img[src^
   }
   function adminCard(s) {
     var g = s.groupId && grp(s.groupId), act = data.teachers.filter(function (x) { return x.active; }), cur = g ? g.teacherId : s.teacherId;
-    var pick = s.graduated ? "" : g ? '<span class="muted" style="font-size:14px">' + esc(cur && teacherById(cur) ? teacherById(cur).name : "Pas de prof") + " (via le groupe)</span>"
+    var pick = s.graduated ? "" : g ? '<span class="muted" style="font-size:14px">' + esc(cur && teacherById(cur) ? teacherById(cur).name : "Pas de prof") + "</span>"
+      : cur && teacherById(cur) ? '<span style="font-size:15px;color:#6E3B55">' + esc(teacherById(cur).name) + "</span>"
       : act.length ? '<select style="width:auto;min-width:200px;padding:8px 12px" data-assign="s:' + s.id + '" aria-label="Prof de ' + esc(s.name) + '"><option value="">Choisir une prof</option>' + act.map(function (x) { return '<option value="' + x.id + '"' + (x.id === cur ? " selected" : "") + ">" + esc(x.name) + "</option>"; }).join("") + "</select>" : "";
     return '<div class="item"><div><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><span style="font-family:Cormorant Garamond,Georgia,serif;font-size:26px">' + esc(s.name) + "</span>" +
       '<span class="badge ' + (g ? "plum" : "apricot") + '">' + (g ? esc(gLabel(g.name)) : "Individuel") + "</span>" + (s.graduated ? (s.gradOk ? '<span class="badge green">Parcours terminé</span>' : '<span class="badge red">Parcours terminé · à valider</span>') : "") + "</div></div>" +
