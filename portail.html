@@ -246,7 +246,7 @@ var DAQ = (function () {
   function reportProg(txt) { var m = /@prog:\s*(\d+)/.exec(String(txt || "")); return m ? +m[1] : null; }
   function progressBar(n) {
     var pct = Math.max(0, Math.min(100, Math.round(n / TOTAL_LECONS * 100)));
-    return '<div class="prog"><div class="prog-top"><span>Ta progression dans la Qāʿida Nūrāniyya</span><b>' + n + " / " + TOTAL_LECONS + ' leçons</b></div><div class="prog-bar"><i style="width:' + pct + '%"></i></div></div>';
+    return '<div class="prog"><div class="prog-top"><span>' + (window.DAQ_ROLE || document.title.indexOf("admin") > -1 ? "Progression" : "Ta progression") + ' dans la Qāʿida Nūrāniyya</span><b>' + n + " / " + TOTAL_LECONS + ' leçons</b></div><div class="prog-bar"><i style="width:' + pct + '%"></i></div></div>';
   }
   function reportHtml(txt, withProg) {
     var lines = String(txt || "").split("\n"), out = "", list = [], letters = "", prog = null;
@@ -409,7 +409,7 @@ var DAQ = (function () {
 <script>
 /* ===== Connexion à la base de données Supabase ===== */
 var SB = (function () {
-  var BASE = "https://vfablzyumsnnuaqtqopp.supabase.co", KEY = "sb_publishable_U5CNZgO8lmhyskKP7lK5dQ_EQr6evYQ", AUTH_KEY = "daq_admin_auth_v1";
+  var BASE = "https://vfablzyumsnnuaqtqopp.supabase.co", KEY = "sb_publishable_U5CNZgO8lmhyskKP7lK5dQ_EQr6evYQ", AUTH_KEY = "daq_admin_auth_v1" + (window.DAQ_ROLE === "teacher" ? "_prof" : "");
   function headers(token, extra) {
     var h = { apikey: KEY, "Content-Type": "application/json" };
     var bearer = token || (KEY.indexOf("eyJ") === 0 ? KEY : null);
